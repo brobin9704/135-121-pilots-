@@ -4727,6 +4727,10 @@ def at_location_section(kind, user):
     bar_state = "" if data else "disabled"
     empty = "" if data else ('<div class="search-empty"><p><strong>Nothing loaded yet.</strong></p>'
                              '<p class="muted">Tap Search to find places near your current location.</p></div>')
+    manual_add = ""
+    if kind in ("hotel", "restaurant"):
+        manual_add = (f'<p><a href="{url_for("new_review")}?kind={kind}">Add {kind} review</a> '
+                      f'<span class="muted">— don\u2019t see yours? add it by name.</span></p>')
     card = f"""<div class="card"><h2>Search {kind}s near me</h2>
       <p class="muted">Searches around your current location — one tap, used for this search only, never stored.</p>
       <p><button type="button" id="gps_btn_{kind}">{esc(btn_label)}</button>
@@ -4738,7 +4742,7 @@ def at_location_section(kind, user):
       <div style="margin:12px 0 4px"><input type="search" id="result_search" placeholder="Search by first letter" autocomplete="off" {bar_state} style="width:100%;font-size:16px;padding:10px"></div>
       <p class="muted" id="result_count" style="margin:4px 0"></p>
       <p class="muted" id="result_none" style="display:none">No places match.</p>
-      {empty}</div>
+      {empty}{manual_add}</div>
       <script>
       (function(){{
         var btn = document.getElementById('gps_btn_{kind}');
