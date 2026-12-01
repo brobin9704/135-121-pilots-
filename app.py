@@ -1105,9 +1105,9 @@ def yelp_search(lat, lon, radius_miles, kind):
     The wide query is NOT paged and the centre sub-query takes only its
     nearest page: Yelp 429s bursts (live 2026-11-21, 17 of 21 parallel
     pages got 429 and the highest wide-query offsets got 400), so a
-    search makes at most 14 Yelp calls (wide page 0 + centre page 0 +
-    6 ring sub-queries x 2 pages) and _yelp_page spaces them >=0.4s
-    apart. The ring sub-queries take two pages because a far place can
+    search makes at most 15 Yelp calls (wide distance page 0 + wide
+    best_match page 0 + centre page 0 + 6 ring sub-queries x 2 pages)
+    and _yelp_page spaces them >=0.4s apart. The ring sub-queries take two pages because a far place can
     sit past the nearest 50 of its ring centre (live: MOD Tanasbourne
     is past 50 in its ring's page 0, Chick-fil-A past 60).
     """
@@ -1124,9 +1124,24 @@ def yelp_search(lat, lon, radius_miles, kind):
             "radius": min(int(radius_miles * 1609.34), 40000),
             "categories": cats, "limit": 50, "sort_by": "distance"}
     first = _yelp_page(key, urllib.parse.urlencode(dict(base, offset=0)))
-    if first is None:
+    # Yelp's distance sort silently drops some near places from EVERY
+    # page (live 2026-11-30: Taste Kitchen & Bar, 22 m from a downtown
+    # Houston search point, is in no distance-sorted page out to offset
+    # 190 but sits in page 0 of the same query with no sort_by —
+    # best_match). So also take best_match page 0 and merge it;
+    # _yelp_parse drops anything outside the radius and re-sorts by
+    # true distance, so the extra page can only add in-range places
+    # the distance sort missed. Either page may fail on its own; only
+    # both failing means no Yelp results.
+    best_base = dict(base)
+    del best_base["sort_by"]
+    best = _yelp_page(key, urllib.parse.urlencode(dict(best_base, offset=0)))
+    if first is None and best is None:
         return []
-    out = _yelp_parse(first, lat, lon, radius_miles, kind)
+    out = []
+    for _page in (first, best):
+        if _page:
+            out.extend(_yelp_parse(_page, lat, lon, radius_miles, kind))
     futs = []
     if radius_miles > 2:
         # Sub-area queries, all in parallel with each other so the total
