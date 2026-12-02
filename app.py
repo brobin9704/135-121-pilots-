@@ -176,6 +176,7 @@ SQLITE_SCHEMA = """
         role TEXT NOT NULL DEFAULT 'pilot',
         layout TEXT NOT NULL DEFAULT 'tabs',
         profile_photo TEXT,
+        share_checkins INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE TABLE IF NOT EXISTS checkins (
@@ -279,6 +280,7 @@ POSTGRES_SCHEMA = """
         role TEXT NOT NULL DEFAULT 'pilot',
         layout TEXT NOT NULL DEFAULT 'tabs',
         profile_photo TEXT,
+        share_checkins INTEGER NOT NULL DEFAULT 0,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE TABLE IF NOT EXISTS checkins (
@@ -434,6 +436,7 @@ def init_db():
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS layout TEXT NOT NULL DEFAULT 'tabs'")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_photo TEXT")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS photo_ver INTEGER NOT NULL DEFAULT 0")
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS share_checkins INTEGER NOT NULL DEFAULT 0")
             cur.execute("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS phone TEXT")
             cur.execute("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS address TEXT")
             cur.execute("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS lat REAL")
@@ -478,6 +481,10 @@ def init_db():
             pass  # column already exists
         try:
             db.execute("ALTER TABLE users ADD COLUMN photo_ver INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass  # column already exists
+        try:
+            db.execute("ALTER TABLE users ADD COLUMN share_checkins INTEGER NOT NULL DEFAULT 0")
         except sqlite3.OperationalError:
             pass  # column already exists
         for _col in ("phone", "address", "lat", "lon"):
@@ -1299,6 +1306,13 @@ nav a.active{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 10
 .friend-pin-face img{width:100%;height:100%;object-fit:cover;display:block;position:relative;z-index:1}
 .friend-pin-initial{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#e2e8f0;font-weight:700;font-size:17px}
 .friend-pin-count{position:absolute;top:-3px;right:-3px;z-index:2;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:#0086E8;color:#fff;border:1.5px solid #fff;font-size:10.5px;font-weight:700;display:flex;align-items:center;justify-content:center;box-sizing:border-box;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+.fmap-pick{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid rgba(120,190,255,.14);cursor:pointer}
+.fmap-pick input{width:auto;flex:0 0 auto}
+.fmap-pick img{width:32px;height:32px;border-radius:50%;object-fit:cover;flex:0 0 auto}
+.fmap-init{width:32px;height:32px;border-radius:50%;background:#334155;color:#e2e8f0;display:flex;align-items:center;justify-content:center;font-weight:700;flex:0 0 auto}
+.fmap-hist{list-style:none;margin:6px 0;padding:0}
+.fmap-hist li{padding:3px 0}
+.fmap-hist .old{opacity:.55}
 .topbar{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:14px;padding:10px 4px;background:rgba(4,24,46,.72);backdrop-filter:blur(8px);border-bottom:1px solid rgba(140,200,255,.22)}
 .brand-logo{display:inline-flex;align-items:center;flex:0 0 auto}
 .brand-logo img{height:40px;width:auto;display:block}
@@ -1726,23 +1740,21 @@ LOCMAP_JS = """
   var btn=document.getElementById('locmap_btn'),msg=document.getElementById('locmap_msg'),div=document.getElementById('locmap');
   var fbtn=document.getElementById('locmap_friends_btn'),fmsg=document.getElementById('locmap_friends_msg');
   if(!btn)return;
-  // Friends currently checked in, grouped by airport — rendered server-side
-  // from their stored check-ins (see friends_on_map). The phone's own
-  // coordinates never leave the device; they are only used locally to fit
-  // the map view around the markers.
+  // Friends who share their check-ins — rendered server-side from their
+  // stored check-ins (see friends_on_map): one entry per friend, with
+  // their last-14-days pins and 60 days of dated history. Only sharing
+  // friends are in the data at all. The phone's own coordinates never
+  // leave the device; they are only used locally to fit the map view
+  // around the markers.
   var FRIENDS=[];
   var fdata=document.getElementById('locmap_friends_data');
   if(fdata){ try{ FRIENDS=JSON.parse(fdata.textContent||'[]'); }catch(e){ FRIENDS=[]; } }
   var map=null,loaded=false,loading=false;
   var meMarker=null,meCircle=null,myPos=null;
-  var friendGroup=null,friendsOn=false,savedView=null,pendingFriends=false,noteTimer=null;
+  var friendGroup=null,picked=null,pinsShown=false,savedView=null,pendingPick=false;
+  var pickerEl=document.getElementById('locmap_picker'),histEl=document.getElementById('locmap_history');
   function say(t){ if(msg)msg.textContent=t; }
   function fsay(t){ if(fmsg)fmsg.textContent=t; }
-  function note(t){
-    fsay(t);
-    if(noteTimer)clearTimeout(noteTimer);
-    noteTimer=setTimeout(function(){ fsay(''); },5000);
-  }
   function escHtml(s){return String(s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
   function loadLeaflet(cb){
     if(loaded)return cb();
@@ -1757,46 +1769,110 @@ LOCMAP_JS = """
     s.onerror=function(){ loading=false; say('Could not load the map. Check your connection and try again.'); };
     document.head.appendChild(s);
   }
-  function friendIcon(g){
-    var f=(g.friends&&g.friends.length)?g.friends[0]:null;
-    var initial=f?escHtml(f.initial||'?'):'?';
-    var face='<span class="friend-pin-initial">'+initial+'</span>';
-    if(f&&f.photo)face+='<img src="'+escHtml(f.photo)+'" alt="" onerror="this.remove()">';
-    var badge=(g.friends&&g.friends.length>1)?'<span class="friend-pin-count">'+g.friends.length+'</span>':'';
+  function fmtDate(iso){
+    var p=String(iso||'').split('-');
+    if(p.length!==3)return String(iso||'');
+    var months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    var m=parseInt(p[1],10),d=parseInt(p[2],10);
+    return (months[m-1]||p[1])+' '+d+', '+p[0];
+  }
+  function friendIcon(f,count){
+    var face='<span class="friend-pin-initial">'+escHtml(f.initial||'?')+'</span>';
+    if(f.photo)face+='<img src="'+escHtml(f.photo)+'" alt="" onerror="this.remove()">';
+    var badge=count>1?'<span class="friend-pin-count">'+count+'</span>':'';
     var html='<div class="friend-pin2"><div class="friend-pin-face">'+face+'</div>'+badge+'</div>';
     return L.divIcon({className:'friend-pin-wrap',html:html,iconSize:[40,40],iconAnchor:[20,20]});
   }
-  function fitFriends(){
-    var pts=FRIENDS.map(function(g){return [g.lat,g.lon];});
+  function pickedFriend(){
+    for(var i=0;i<FRIENDS.length;i++){ if(FRIENDS[i].id===picked)return FRIENDS[i]; }
+    return null;
+  }
+  function updateBtn(){
+    if(!fbtn)return;
+    var f=pickedFriend();
+    if(!f)fbtn.textContent='Show friends';
+    else fbtn.textContent=(pinsShown?'Hide ':'Show ')+f.first+'\u2019s check-ins';
+  }
+  function fitPins(f){
+    var pts=f.pins.map(function(p){return [p.lat,p.lon];});
     if(myPos)pts.push([myPos.lat,myPos.lon]);
     if(pts.length>1)map.fitBounds(pts,{padding:[36,36]});
     else if(pts.length)map.setView(pts[0],10);
   }
-  function showFriends(){
-    if(!FRIENDS.length){ note('No friends checked in right now'); return; }
-    if(!map){ pendingFriends=true; locate(); return; }
-    if(!friendGroup){
-      friendGroup=L.layerGroup();
-      FRIENDS.forEach(function(g){
-        var lines=g.names.map(function(n){
-          return '<strong>'+escHtml(n)+'</strong> \\u2014 '+escHtml(g.code)+' \\u00B7 '+escHtml(g.city)+(g.state?', '+escHtml(g.state):'');
-        });
-        L.marker([g.lat,g.lon],{icon:friendIcon(g)}).bindPopup(lines.join('<br>')).addTo(friendGroup);
-      });
-    }
-    savedView={center:map.getCenter(),zoom:map.getZoom()};
+  function showPins(){
+    var f=pickedFriend();
+    if(!f)return;
+    if(!map){ pendingPick=true; locate(); return; }
+    if(friendGroup)map.removeLayer(friendGroup);
+    friendGroup=L.layerGroup();
+    f.pins.forEach(function(p){
+      var head='<strong>'+escHtml(f.name)+'</strong> \u2014 '+escHtml(p.code)+' \u00B7 '+escHtml(p.city)+(p.state?', '+escHtml(p.state):'');
+      var lines=p.dates.map(function(d){ return fmtDate(d); });
+      L.marker([p.lat,p.lon],{icon:friendIcon(f,p.dates.length)}).bindPopup(head+'<br>'+lines.join('<br>')).addTo(friendGroup);
+    });
+    if(!pinsShown)savedView={center:map.getCenter(),zoom:map.getZoom()};
     friendGroup.addTo(map);
-    friendsOn=true;
-    if(fbtn)fbtn.textContent='Hide friends';
+    pinsShown=true;
+    updateBtn();
     fsay('');
-    fitFriends();
+    fitPins(f);
   }
-  function hideFriends(){
+  function hidePins(){
     if(map&&friendGroup)map.removeLayer(friendGroup);
-    friendsOn=false;
-    if(fbtn)fbtn.textContent='Show friends';
+    pinsShown=false;
+    updateBtn();
     if(map&&savedView)map.setView(savedView.center,savedView.zoom);
     savedView=null;
+  }
+  function renderHistory(f){
+    if(!histEl)return;
+    if(!f){ histEl.innerHTML=''; return; }
+    var items=f.history.map(function(h){
+      var label=escHtml(h.code)+' \u00B7 '+escHtml(h.city)+(h.state?', '+escHtml(h.state):'')+' \u2014 '+fmtDate(h.date);
+      return '<li'+(h.in_window?'':' class="old"')+'>'+label+'</li>';
+    });
+    var anyOld=f.history.some(function(h){ return !h.in_window; });
+    histEl.innerHTML='<p style="margin:10px 0 2px"><strong>'+escHtml(f.name)+'</strong> <span class="muted">\u2014 check-ins, last 60 days</span></p>'
+      +'<ul class="fmap-hist">'+items.join('')+'</ul>'
+      +(anyOld?'<p class="muted">Greyed check-ins are older than 14 days \u2014 outside the window, not shown on the map.</p>':'');
+  }
+  function buildPicker(){
+    if(!pickerEl)return;
+    if(!FRIENDS.length){
+      pickerEl.innerHTML='<p class="muted">No friends sharing check-ins right now.</p>';
+      return;
+    }
+    var html='<p class="muted" style="margin:8px 0 2px">Pick one friend \u2014 the map shows their check-ins from the last 14 days.</p>';
+    FRIENDS.forEach(function(f){
+      var face=f.photo?'<img src="'+escHtml(f.photo)+'" alt="" onerror="this.remove()">':'<span class="fmap-init">'+escHtml(f.initial||'?')+'</span>';
+      html+='<label class="fmap-pick"><input type="radio" name="locmap_friend" value="'+f.id+'">'+face+'<span>'+escHtml(f.name)+'</span></label>';
+    });
+    html+='<p><button type="button" id="locmap_clear" class="ghost-btn">Clear selection</button></p>';
+    pickerEl.innerHTML=html;
+    pickerEl.querySelectorAll('input[name="locmap_friend"]').forEach(function(r){
+      r.addEventListener('change',function(){
+        picked=parseInt(r.value,10);
+        renderHistory(pickedFriend());
+        showPins();
+      });
+    });
+    var clr=pickerEl.querySelector('#locmap_clear');
+    if(clr)clr.addEventListener('click',clearPick);
+  }
+  function clearPick(){
+    picked=null;
+    hidePins();
+    renderHistory(null);
+    if(pickerEl)pickerEl.querySelectorAll('input[name="locmap_friend"]').forEach(function(r){ r.checked=false; });
+    updateBtn();
+  }
+  function toggleFriends(){
+    if(!pickedFriend()){
+      if(!pickerEl)return;
+      pickerEl.style.display=(pickerEl.style.display!=='none')?'none':'block';
+      return;
+    }
+    if(pinsShown)hidePins(); else showPins();
   }
   function locate(){
     if(!navigator.geolocation){ say('Location is not available on this device.'); return; }
@@ -1812,23 +1888,24 @@ LOCMAP_JS = """
           L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
             maxZoom:19,attribution:'\u00a9 <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
           }).addTo(map);
-        }else if(!friendsOn){ map.setView([lat,lon],14); }
+        }else if(!pinsShown){ map.setView([lat,lon],14); }
         if(meMarker)map.removeLayer(meMarker);
         if(meCircle)map.removeLayer(meCircle);
         meMarker=L.marker([lat,lon]).addTo(map).bindPopup('You are here');
         if(pos.coords.accuracy)meCircle=L.circle([lat,lon],{radius:pos.coords.accuracy}).addTo(map);
-        if(friendsOn){ fitFriends(); }else{ meMarker.openPopup(); }
+        if(pinsShown){ var pf=pickedFriend(); if(pf)fitPins(pf); }else{ meMarker.openPopup(); }
         setTimeout(function(){ map.invalidateSize(); },100);
         say('');
-        if(pendingFriends){ pendingFriends=false; showFriends(); }
+        if(pendingPick){ pendingPick=false; showPins(); }
       });
     },function(err){
-      pendingFriends=false;
+      pendingPick=false;
       say(err.code===1?'Location permission was denied.':'Could not get your location. Try again.');
     },{enableHighAccuracy:true,timeout:15000,maximumAge:0});
   }
   btn.addEventListener('click',locate);
-  if(fbtn)fbtn.addEventListener('click',function(){ if(friendsOn)hideFriends(); else showFriends(); });
+  buildPicker();
+  if(fbtn)fbtn.addEventListener('click',toggleFriends);
   locate();
 })();
 </script>
@@ -1840,6 +1917,8 @@ LOCMAP_HTML = """<div class="card"><h2>📍 My Location</h2>
       <p class="muted" id="locmap_msg"></p>
       <p><button type="button" id="locmap_friends_btn">Show friends</button></p>
       <p class="muted" id="locmap_friends_msg"></p>
+      <div id="locmap_picker" style="display:none"></div>
+      <div id="locmap_history"></div>
       <div id="locmap" style="display:none;height:320px;border-radius:12px;overflow:hidden"></div></div>"""
 
 FINDME_JS = """<script>
@@ -3175,6 +3254,12 @@ def profile():
                    (generate_password_hash(new), user["id"]))
         db.commit()
         return page("My Profile", user, profile_form(user), flash="Password changed.")
+    if request.method == "POST" and request.form.get("form") == "map_sharing":
+        share = 1 if request.form.get("share") == "1" else 0
+        db.execute("UPDATE users SET share_checkins=? WHERE id=?", (share, user["id"]))
+        db.commit()
+        return page("My Profile", user, profile_form(current_user()),
+                    flash="Map sharing on." if share else "Map sharing off.")
     if request.method == "POST" and request.form.get("form") == "photo":
         if request.form.get("remove") == "1":
             db.execute("UPDATE users SET profile_photo=NULL, photo_ver=photo_ver+1 WHERE id=?", (user["id"],))
@@ -3501,6 +3586,25 @@ def profile_form(user):
         _has_photo = bool(user["profile_photo"])
     except (KeyError, IndexError):
         _has_photo = False
+    try:
+        _sharing = bool(user["share_checkins"])
+    except (KeyError, IndexError):
+        _sharing = False
+    if _sharing:
+        _share_body = ('<p>Sharing is <strong>on</strong> — friends can pick you on their map.</p>'
+                       '<form method="post"><input type="hidden" name="form" value="map_sharing">'
+                       '<input type="hidden" name="share" value="0">'
+                       '<button type="submit" style="width:auto">Turn off</button></form>')
+    else:
+        _share_body = ('<p>Sharing is <strong>off</strong>.</p>'
+                       '<form method="post"><input type="hidden" name="form" value="map_sharing">'
+                       '<input type="hidden" name="share" value="1">'
+                       '<button type="submit" style="width:auto">Share my check-ins</button></form>')
+    share_card = ('<div class="card"><h2>Map sharing</h2>'
+                  '<p class="muted">Off by default. If you turn this on, your friends can pick you '
+                  'on their Home map and see your check-ins from the last 14 days. It only affects '
+                  'the map — friends in the same area and check-in alerts work the same either way.</p>'
+                  + _share_body + '</div>')
     remove_form = ('<form method="post" style="margin-top:8px"><input type="hidden" name="form" value="photo">'
                    '<input type="hidden" name="remove" value="1">'
                    '<button type="submit" style="background:#7f1d1d;width:auto;padding:8px 12px" onclick="return confirm(\'Remove your profile photo?\')">Remove photo</button></form>') if _has_photo else ""
@@ -3531,6 +3635,7 @@ def profile_form(user):
     <p id="push_status">Checking…</p>
     <button type="button" id="push_enable" onclick="pccPushEnable()" style="width:auto;display:none">Enable notifications</button>
     <button type="button" id="push_disable" onclick="pccPushDisable()" style="width:auto;display:none">Disable notifications</button></div>{PUSH_JS}
+    {share_card}
     <div class="card"><h2>Change password</h2>
     <form method="post"><input type="hidden" name="form" value="password">
     <label>Current password</label><input type="password" name="current_password" required autocomplete="current-password">
@@ -3894,43 +3999,86 @@ def current_checkin_html(checkin):
 
 
 def friends_on_map(db, user):
-    """Friends currently checked in, grouped by airport, for the Home map.
+    """Friends who share their check-ins, for the Home map friend picker.
 
-    Returns [{code, city, state, lat, lon, names, friends}] — one entry
-    per airport that has bundled coordinates. friends carries one
-    {name, photo, initial} per friend for the map pins: photo is the
-    versioned profile-photo URL (via _avatar_info/_photo_url, which
-    never select the photo blob) or None when the friend has no photo.
-    Current check-ins only: current_checkin already excludes upcoming
-    (future) and checked-out stays. Coordinates come from the bundled
-    airport dataset, never from anyone's phone."""
+    PRIVACY: only friends with Map sharing ON (users.share_checkins) are
+    included at all — a non-sharing friend's name, airport and city never
+    reach the page. This gates the map only; "Friends in the same area"
+    and the nearby alerts are separate and unchanged.
+
+    Returns one entry per sharing friend with at least one check-in whose
+    start_date is in the last 14 days (device dates; a future start never
+    counts — upcoming check-ins stay hidden until they begin):
+      {id, name, first, photo, initial,
+       pins:    [{code, city, state, lat, lon, dates}] — in-window
+                check-ins grouped by airport; only airports with bundled
+                coordinates can be pinned,
+       history: [{code, city, state, date, in_window}] — every start in
+                the last 60 days, newest first; entries older than the
+                14-day window carry in_window=False so the client can
+                grey them. They are never pinned.}
+    photo is the versioned profile-photo URL (via _avatar_info/_photo_url,
+    which never select the photo blob) or None when the friend has none.
+    Coordinates come from the bundled airport dataset, never from a phone."""
+    today = _device_today()
+    window_start = today - timedelta(days=14)
+    history_start = today - timedelta(days=60)
     friend_rows = db.execute(
         "SELECT u.* FROM friends f JOIN users u ON u.id = f.friend_id WHERE f.user_id = ?", (user["id"],)
     ).fetchall()
-    groups = {}
+    out = []
     for fr in friend_rows:
-        fc = current_checkin(fr["id"])
-        if not fc:
+        try:
+            sharing = fr["share_checkins"]
+        except (KeyError, IndexError):
+            sharing = 0
+        if not sharing:
             continue
-        code = (fc["airport_code"] or "").strip().upper()
-        coords = AIRPORT_COORDS.get(code)
-        if not coords:
+        rows = db.execute(
+            "SELECT * FROM checkins WHERE user_id = ? ORDER BY start_date DESC, id DESC",
+            (fr["id"],)).fetchall()
+        pins = {}
+        history = []
+        has_recent = False
+        for c in rows:
+            start = (c["start_date"] or "")[:10]
+            try:
+                start_d = date.fromisoformat(start)
+            except ValueError:
+                continue
+            if start_d > today or start_d < history_start:
+                continue  # future starts never appear; cap history at 60 days
+            in_window = start_d >= window_start
+            code = (c["airport_code"] or "").strip().upper()
+            city = c["city"] or ""
+            state = c["state"] or ""
+            history.append({"code": code, "city": city, "state": state,
+                            "date": start, "in_window": in_window})
+            if not in_window:
+                continue
+            has_recent = True
+            coords = AIRPORT_COORDS.get(code)
+            if not coords:
+                continue
+            p = pins.get(code)
+            if p is None:
+                p = pins[code] = {"code": code, "city": city, "state": state,
+                                  "lat": coords[0], "lon": coords[1],
+                                  "dates": []}
+            p["dates"].append(start)
+        if not has_recent:
             continue
-        g = groups.get(code)
-        if g is None:
-            g = groups[code] = {"code": code, "city": fc["city"] or "",
-                                "state": fc["state"] or "",
-                                "lat": coords[0], "lon": coords[1],
-                                "names": [], "friends": []}
-        g["names"].append(fr["name"])
         info = _avatar_info(fr["id"])
         photo = None
         if info and info[1]:
             photo = _photo_url(fr["id"], info[2])
-        initial = (fr["name"] or "?").strip()[:1].upper() or "?"
-        g["friends"].append({"name": fr["name"], "photo": photo,
-                             "initial": initial})
-    return list(groups.values())
+        name = fr["name"] or ""
+        out.append({"id": fr["id"], "name": name,
+                    "first": name.split()[0] if name.split() else name,
+                    "photo": photo,
+                    "initial": name.strip()[:1].upper() or "?",
+                    "pins": list(pins.values()), "history": history})
+    return out
 
 
 def friends_nearby_html(db, user, checkin):
