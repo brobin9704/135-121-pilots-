@@ -3213,6 +3213,23 @@ def _is_admin(user):
     admin_email = os.environ.get("ADMIN_EMAIL", "").strip().lower()
     return bool(admin_email) and (user["email"] or "").strip().lower() == admin_email
 
+def _traffic_stats():
+    """Login-page view totals for the admin dashboard, written by
+    /usr/local/bin/btwnflghts-traffic.sh on the VPS alongside the GoAccess
+    report (cumulative counts from the nginx logs; no new tracking).
+    Returns (views, unique_connections, since_label) or None when the
+    stats file is missing or unreadable."""
+    path = os.environ.get("TRAFFIC_STATS_PATH", "/opt/btwnflghts/traffic-stats.json")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        views = int(data["login_views"])
+        unique = int(data["login_unique_ips"])
+        since = date.fromisoformat(str(data["since"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return views, unique, f"{since.strftime('%b')} {since.day}"
+
 def _to_date(value):
     """Normalize a created_at value — SQLite text 'YYYY-MM-DD HH:MM:SS' or a
     Postgres TIMESTAMPTZ datetime — to a date in the device timezone, or None."""
@@ -3384,6 +3401,16 @@ def admin():
                 f'<div style="font-weight:600">{label}</div>'
                 f'<div class="muted" style="font-size:13px">{sub}</div></div>')
 
+    tstats = _traffic_stats()
+    if tstats:
+        nm_views, nm_unique, nm_since = tstats
+        nonmember = _stat("Non-member views", nm_views,
+                          f"Login page views since {nm_since} · {nm_unique} different connections. "
+                          "The front door for people not logged in.")
+    else:
+        nonmember = _stat("Non-member views", "—",
+                          "Login page views — the front door for people not logged in.")
+
     stats = (f'<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">'
              f'{_stat("Users", len(users), f"+{n_users_w} this week")}'
              f'{_stat("Check-ins", len(checkins), f"{n_current} checked in now · +{n_checkins_w} this week")}'
@@ -3391,6 +3418,7 @@ def admin():
              f'{_stat("Messages", len(messages), f"+{n_messages_w} this week")}'
              f'{_stat("Logins", len(logins), f"{n_logins_today} today · +{n_logins_w} this week")}'
              f'{_stat("Push subscribers", n_push, "devices with push enabled")}'
+             f'{nonmember}'
              f'</div>')
 
     # --- user list (existing) + remove photo ---
