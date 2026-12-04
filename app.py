@@ -256,6 +256,11 @@ SQLITE_SCHEMA = """
         logged_in_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_login_events_user ON login_events(user_id, logged_in_at);
+    CREATE TABLE IF NOT EXISTS web_sessions (
+        token TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        last_seen INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
@@ -359,6 +364,11 @@ POSTGRES_SCHEMA = """
         logged_in_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_login_events_user ON login_events(user_id, logged_in_at);
+    CREATE TABLE IF NOT EXISTS web_sessions (
+        token TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        last_seen INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
@@ -503,11 +513,29 @@ def init_db():
         db.close()
 
 # ---------------------------------------------------------------- helpers
+SESSION_IDLE_LIMIT = 300  # seconds of no activity before a login expires
+
 def current_user():
     uid = session.get("user_id")
-    if not uid:
+    sid = session.get("sid")
+    if not uid or not sid:
         return None
-    row = get_db().execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+    import time
+    now = int(time.time())
+    db = get_db()
+    srow = db.execute("SELECT last_seen FROM web_sessions WHERE token = ?", (sid,)).fetchone()
+    if not srow:
+        return None
+    if srow["last_seen"] < now - SESSION_IDLE_LIMIT:
+        # The app was closed (no requests at all, not even the background
+        # update check) for longer than the limit: the login is over.
+        db.execute("DELETE FROM web_sessions WHERE token = ?", (sid,))
+        db.commit()
+        return None
+    if srow["last_seen"] < now - 30:
+        db.execute("UPDATE web_sessions SET last_seen = ? WHERE token = ?", (now, sid))
+        db.commit()
+    row = db.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
     return row
 
 def _safe_next():
@@ -2630,6 +2658,12 @@ def register():
             db.rollback()
             return page("Register", None, register_form(), error="That email is already registered. Try logging in.")
         session["user_id"] = new_id
+        import secrets, time
+        sid = secrets.token_urlsafe(32)
+        db.execute("INSERT INTO web_sessions (token, user_id, last_seen) VALUES (?,?,?)",
+                   (sid, new_id, int(time.time())))
+        db.commit()
+        session["sid"] = sid
         return redirect(url_for("index"))
     return page("Register", None, register_form())
 
@@ -2661,6 +2695,12 @@ def login():
                            (row["id"], now))
                 db.commit()
             session["user_id"] = row["id"]
+            import secrets
+            sid = secrets.token_urlsafe(32)
+            db.execute("INSERT INTO web_sessions (token, user_id, last_seen) VALUES (?,?,?)",
+                       (sid, row["id"], now))
+            db.commit()
+            session["sid"] = sid
             return redirect(_safe_next() or url_for("index"))
         return login_page(error="Email or password did not match.")
     return login_page()
@@ -3155,6 +3195,9 @@ def logout():
         # Reviews, check-ins, and friends are their data and stay.
         db = get_db()
         db.execute("DELETE FROM search_cache WHERE user_id = ?", (uid,))
+        sid = session.get("sid")
+        if sid:
+            db.execute("DELETE FROM web_sessions WHERE token = ?", (sid,))
         db.commit()
     session.clear()
     return redirect(url_for("login"))
