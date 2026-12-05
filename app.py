@@ -5078,7 +5078,7 @@ def load_search_cache(user_id, kind, checkin):
     centre = tuple(json.loads(row["centre"])) if row["centre"] else None
     return row["radius"], centre, json.loads(row["results"] or "[]")
 
-SEARCH_RADIUS = {"hotel": 5, "restaurant": 5, "attraction": 5}
+SEARCH_RADIUS = {"hotel": 10, "restaurant": 10, "attraction": 10}
 
 def _gps_cache_lookup(user_id, kind, lat, lon, radius):
     """Cached results for a repeat Search at the same spot (rounded coords).
