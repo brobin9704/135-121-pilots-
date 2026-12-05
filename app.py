@@ -4814,10 +4814,42 @@ def at_location_section(kind, user):
                 if results is not None:
                     save_search_cache(user["id"], kind, place, radius, centre, results)
                 data = (centre, results, error, radius, place)
+    elif request.method == "POST" and request.form.get("airport") == "1":
+        searched = True
+        checkin = current_checkin(user["id"])
+        if checkin:
+            code = (checkin["airport_code"] or "").strip().upper()
+            place = {"airport_code": code, "city": checkin["city"] or ""}
+            display = f"{code} · {checkin['city']} airport"
+            if code in AIRPORT_COORDS:
+                alat, alon, _acity, _aname = AIRPORT_COORDS[code]
+                cached = _gps_cache_lookup(user["id"], kind, alat, alon, radius)
+                if cached is not None:
+                    data = ((alat, alon, display), cached, None, radius, place)
+                else:
+                    centre, results, error = places_at_coords(
+                        alat, alon, radius, kind, display=display, city_hint=checkin["city"] or "")
+                    if results is not None:
+                        save_search_cache(user["id"], kind, place, radius, centre, results)
+                    data = (centre, results, error, radius, place)
+            else:
+                centre, results, error = places_at_checkin(checkin, radius, kind)
+                if centre:
+                    centre = (centre[0], centre[1], display)
+                data = (centre, results, error, radius, place)
     btn_label = "Search again" if searched else f"Search {kind}s near me"
     bar_state = "" if data else "disabled"
     empty = "" if data else ('<div class="search-empty"><p><strong>Nothing loaded yet.</strong></p>'
                              '<p class="muted">Tap Search to find places near your current location.</p></div>')
+    airport_block = ""
+    _ci = current_checkin(user["id"])
+    if _ci:
+        _code = (_ci["airport_code"] or "").strip().upper()
+        if _code:
+            airport_block = (f'<form method="post" style="margin:0"><input type="hidden" name="airport" value="1">'
+                             f'<p><button type="submit">Search {kind}s near airport &middot; {esc(_code)}</button> '
+                             f'<span class="muted">Searches around the airport you are checked in at &mdash; '
+                             f'{esc(_code)}, {esc(_ci["city"] or "")}.</span></p></form>')
     manual_add = ""
     if kind in ("hotel", "restaurant"):
         manual_add = (f'<p><a href="{url_for("new_review")}?kind={kind}">Add {kind} review</a> '
@@ -4830,6 +4862,7 @@ def at_location_section(kind, user):
       <input type="hidden" name="gps" value="1">
       <input type="hidden" name="lat" id="gps_lat_{kind}">
       <input type="hidden" name="lon" id="gps_lon_{kind}"></form>
+      {airport_block}
       <div style="margin:12px 0 4px"><input type="search" id="result_search" placeholder="Search by first letter" autocomplete="off" {bar_state} style="width:100%;font-size:16px;padding:10px"></div>
       <p class="muted" id="result_count" style="margin:4px 0"></p>
       <p class="muted" id="result_none" style="display:none">No places match.</p>
@@ -5046,11 +5079,16 @@ def external_results_html(kind, data, user, with_map=True):
         header = f"<h2>{len(results)} {kind_label}s near {esc(display)}</h2>"
     else:
         header = f"<h2>{len(results)} {kind_label}s near you</h2>"
+    is_you = bool(centre) and display == "your current location"
+    dist_sub = "FROM " + esc(display.split("·")[0].strip().upper()) if (centre and not is_you) else "FROM YOU"
     if not results:
-        return header + '<p class="muted">No places found near your current location.</p>'
+        return header + f'<p class="muted">No places found near {esc(display) if centre else "you"}.</p>'
     markers = []
     if centre:
-        markers.append({"lat": lat, "lon": lon, "name": "You are here", "you": True})
+        if is_you:
+            markers.append({"lat": lat, "lon": lon, "name": "You are here", "you": True})
+        else:
+            markers.append({"lat": lat, "lon": lon, "name": display})
     markers += [{"lat": r["lat"], "lon": r["lon"], "name": r["name"], "num": i + 1}
                 for i, r in enumerate(results)
                 if r.get("lat") is not None and r.get("lon") is not None]
@@ -5102,7 +5140,7 @@ def external_results_html(kind, data, user, with_map=True):
             photo_html = f'<div class="xc-photo xc-photo-ph">{esc(initial)}</div>'
         dist_html = (f'<div class="xc-dist"><span><span class="xc-dist-num">{r["distance"]}</span> '
                      f'<span class="xc-dist-mi">mi</span></span>'
-                     f'<span class="xc-dist-sub">FROM YOU</span></div>')
+                     f'<span class="xc-dist-sub">{dist_sub}</span></div>')
         hero_html = f'<div class="xc-hero">{photo_html}{dist_html}</div>'
         # Crew score, tags and quote from pilot reviews of this place.
         c = crew.get(_normalize_place_name(r["name"]))
