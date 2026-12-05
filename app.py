@@ -176,6 +176,9 @@ SQLITE_SCHEMA = """
         role TEXT NOT NULL DEFAULT 'pilot',
         layout TEXT NOT NULL DEFAULT 'tabs',
         profile_photo TEXT,
+        username TEXT,
+        email_verified INTEGER NOT NULL DEFAULT 1,
+        position TEXT,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE TABLE IF NOT EXISTS checkins (
@@ -241,6 +244,13 @@ SQLITE_SCHEMA = """
         expires_at INTEGER NOT NULL,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS email_verifications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        token_hash TEXT NOT NULL UNIQUE,
+        expires_at INTEGER NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
     CREATE TABLE IF NOT EXISTS messages (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         sender_id INTEGER NOT NULL REFERENCES users(id),
@@ -284,6 +294,9 @@ POSTGRES_SCHEMA = """
         role TEXT NOT NULL DEFAULT 'pilot',
         layout TEXT NOT NULL DEFAULT 'tabs',
         profile_photo TEXT,
+        username TEXT,
+        email_verified INTEGER NOT NULL DEFAULT 1,
+        position TEXT,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE TABLE IF NOT EXISTS checkins (
@@ -343,6 +356,13 @@ POSTGRES_SCHEMA = """
         UNIQUE(review_id, reporter_id)
     );
     CREATE TABLE IF NOT EXISTS password_resets (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        token_hash TEXT NOT NULL UNIQUE,
+        expires_at INTEGER NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS email_verifications (
         id SERIAL PRIMARY KEY,
         user_id INTEGER NOT NULL REFERENCES users(id),
         token_hash TEXT NOT NULL UNIQUE,
@@ -444,6 +464,9 @@ def init_db():
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS layout TEXT NOT NULL DEFAULT 'tabs'")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_photo TEXT")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS photo_ver INTEGER NOT NULL DEFAULT 0")
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT")
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified INTEGER NOT NULL DEFAULT 1")
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS position TEXT")
             cur.execute("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS phone TEXT")
             cur.execute("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS address TEXT")
             cur.execute("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS lat REAL")
@@ -490,6 +513,13 @@ def init_db():
             db.execute("ALTER TABLE users ADD COLUMN photo_ver INTEGER NOT NULL DEFAULT 0")
         except sqlite3.OperationalError:
             pass  # column already exists
+        for _stmt in ("ALTER TABLE users ADD COLUMN username TEXT",
+                      "ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1",
+                      "ALTER TABLE users ADD COLUMN position TEXT"):
+            try:
+                db.execute(_stmt)
+            except sqlite3.OperationalError:
+                pass  # column already exists
         for _col in ("phone", "address", "lat", "lon"):
             try:
                 db.execute(f"ALTER TABLE reviews ADD COLUMN {_col} {'REAL' if _col in ('lat','lon') else 'TEXT'}")
@@ -2649,55 +2679,79 @@ def register():
         name = request.form.get("name", "").strip()
         email = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
-        if not name or not email or not password:
-            return page("Register", None, register_form(), error="Name, email, and password are required.")
+        username = request.form.get("username", "").strip().lower()
+        if not name or not email or not password or not username:
+            return page("Register", None, register_form(), error="Name, username, email, and password are required.")
         db = get_db()
+        uerr = _username_error(db, username)
+        if uerr:
+            return page("Register", None, register_form(), error=uerr)
         role = request.form.get("role", "pilot")
         if role not in ("pilot", "crew", "other"):
             role = "pilot"
+        position = request.form.get("position", "pilot")
+        if position not in POSITIONS:
+            position = "pilot"
+        if role != "pilot":
+            position = None
+        existing = db.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        if existing:
+            if not existing["email_verified"]:
+                # Registered before but never verified: send a fresh link.
+                _send_verification(db, existing["id"], existing["name"], email)
+                return _check_email_page(email)
+            return page("Register", None, register_form(), error="That email is already registered. Try logging in.")
         params = (name, request.form.get("airline", "").strip(), request.form.get("base", "").strip(),
-                  request.form.get("aircraft", "").strip(), email, generate_password_hash(password), role)
+                  request.form.get("aircraft", "").strip(), email, generate_password_hash(password), role,
+                  username, position)
         try:
             if USE_POSTGRES:
                 cur = db.execute(
-                    "INSERT INTO users (name, airline, base, aircraft, email, password_hash, role) "
-                    "VALUES (?,?,?,?,?,?,?) RETURNING id", params)
+                    "INSERT INTO users (name, airline, base, aircraft, email, password_hash, role, username, email_verified, position) "
+                    "VALUES (?,?,?,?,?,?,?,?,0,?) RETURNING id", params)
                 new_id = cur.fetchone()["id"]
             else:
                 cur = db.execute(
-                    "INSERT INTO users (name, airline, base, aircraft, email, password_hash, role) VALUES (?,?,?,?,?,?,?)",
+                    "INSERT INTO users (name, airline, base, aircraft, email, password_hash, role, username, email_verified, position) VALUES (?,?,?,?,?,?,?,?,0,?)",
                     params)
                 new_id = cur.lastrowid
             db.commit()
         except _INTEGRITY_ERRORS:
             db.rollback()
             return page("Register", None, register_form(), error="That email is already registered. Try logging in.")
-        session["user_id"] = new_id
-        import secrets, time
-        sid = secrets.token_urlsafe(32)
-        db.execute("INSERT INTO web_sessions (token, user_id, last_seen) VALUES (?,?,?)",
-                   (sid, new_id, int(time.time())))
-        db.commit()
-        session["sid"] = sid
-        return redirect(url_for("index"))
+        if not _send_verification(db, new_id, name, email):
+            return page("Register", None,
+                        '<div class="card"><h2>Could not send verification email</h2>'
+                        '<p class="error">Your account was created, but the verification email could not be sent '
+                        'right now. Try resending it in a moment.</p>'
+                        f'<p><a href="{url_for("resend_verification")}">Resend the verification email</a></p></div>')
+        return _check_email_page(email)
     return page("Register", None, register_form())
 
 def register_form():
     return """<div class="card"><h2>Create an account</h2><p class="muted">Open to all pilots and crew.</p>
     <form method="post"><label>Name</label><input name="name" required>
-    <label>Role</label><select name="role"><option value="pilot">Pilot</option><option value="crew">Crew</option><option value="other">Other</option></select>
+    <label>Username</label><input name="username" required autocomplete="username">
+    <label>Role</label><select name="role" id="reg_role"><option value="pilot">Pilot</option><option value="crew">Crew</option><option value="other">Other</option></select>
+    <div id="pos_wrap"><label>Position</label><select name="position"><option value="captain">Captain</option><option value="first_officer">First Officer</option><option value="sic">SIC</option><option value="pilot" selected>Pilot</option></select></div>
     <label>Airline</label><input name="airline"><label>Base</label><input name="base">
     <label>Aircraft</label><input name="aircraft"><label>Email</label><input type="email" name="email" required>
     <label>Password</label><input type="password" name="password" required>
     <button type="submit">Register</button></form>
-    <p>Already have an account? <a href="/login">Log in</a></p></div>"""
+    <p class="muted">We'll email you a link to verify your email and finish signing up.</p>
+    <p>Already have an account? <a href="/login">Log in</a></p></div>
+    <script>(function(){var r=document.getElementById('reg_role'),w=document.getElementById('pos_wrap');function t(){w.style.display=(r.value==='pilot')?'':'none';}r.addEventListener('change',t);t();})();</script>"""
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
-        email = request.form.get("email", "").strip().lower()
-        row = get_db().execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        ident = request.form.get("email", "").strip().lower()
+        row = get_db().execute("SELECT * FROM users WHERE email = ? OR username = ?",
+                               (ident, ident)).fetchone()
         if row and check_password_hash(row["password_hash"], request.form.get("password", "")):
+            if not row["email_verified"]:
+                return login_page(error='Your email isn\'t verified yet. Tap the link in the verification '
+                                        'email to finish signing up, or <a href="/resend-verification">resend it</a>.')
             import time
             db = get_db()
             # One tap can submit the form twice (double-tap before the redirect).
@@ -2717,7 +2771,7 @@ def login():
             db.commit()
             session["sid"] = sid
             return redirect(_safe_next() or url_for("index"))
-        return login_page(error="Email or password did not match.")
+        return login_page(error="Email/username or password did not match.")
     return login_page()
 
 # ------------------------------------------------------- public info pages
@@ -3000,6 +3054,112 @@ def reset_password(token):
                 <input type="password" name="new_password" required autocomplete="new-password">
                 <button type="submit">Set new password</button></form></div>""")
 
+
+# ------------------------------------------------- usernames, positions, verification
+POSITIONS = {"captain": "Captain", "first_officer": "First Officer", "sic": "SIC", "pilot": "Pilot"}
+
+
+def _position_options(selected):
+    sel = selected if selected in POSITIONS else "pilot"
+    return "".join(f'<option value="{v}"{" selected" if v == sel else ""}>{label}</option>'
+                   for v, label in POSITIONS.items())
+
+
+_USERNAME_RE = re.compile(r"^[a-z0-9_.]{3,20}$")
+
+
+def _username_error(db, username, exclude_id=None):
+    """None when the username is usable, else the error message to show."""
+    if not _USERNAME_RE.match(username or ""):
+        return "Username must be 3-20 characters: letters, numbers, dots or underscores."
+    row = db.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
+    if row and row["id"] != exclude_id:
+        return "That username is taken. Pick another."
+    return None
+
+
+def _send_verification(db, user_id, name, email):
+    """Create a fresh 24-hour verification token and email the link.
+    Returns True when the email was sent."""
+    import secrets, time
+    db.execute("DELETE FROM email_verifications WHERE user_id = ?", (user_id,))
+    token = secrets.token_urlsafe(32)
+    db.execute("INSERT INTO email_verifications (user_id, token_hash, expires_at) VALUES (?,?,?)",
+               (user_id, _hash_reset_token(token), int(time.time()) + 86400))
+    db.commit()
+    link = request.host_url.rstrip("/") + url_for("verify_email", token=token)
+    return send_email(email, "Verify your email for BtwnFlghts",
+                      f"Hi {name},\n\nThanks for signing up for BtwnFlghts. Tap the link below to verify "
+                      f"your email and finish creating your account:\n\n{link}\n\n"
+                      "The link expires in 24 hours. If you didn't sign up, just ignore this email.")
+
+
+def _check_email_page(email):
+    return page("Verify your email", None,
+                '<div class="card"><h2>Almost done — verify your email</h2>'
+                f'<p>We sent a verification link to {esc(email)}. Tap the link in that email to finish '
+                'creating your account, then log in. The link expires in 24 hours.</p>'
+                f'<p>Didn\'t get it? <a href="{url_for("resend_verification")}">Resend the verification email</a></p>'
+                f'<p><a href="{url_for("login")}">Back to log in</a></p></div>')
+
+
+@app.route("/verify-email/<token>")
+def verify_email(token):
+    """Consume a verification token: mark the account verified and log in."""
+    import secrets, time
+    db = get_db()
+    db.execute("DELETE FROM email_verifications WHERE expires_at <= ?", (int(time.time()),))
+    db.commit()
+    row = db.execute("SELECT * FROM email_verifications WHERE token_hash = ?",
+                     (_hash_reset_token(token),)).fetchone()
+    if not row:
+        return page("Verify email", None,
+                    '<div class="card"><h2>Link expired</h2>'
+                    '<p class="muted">That verification link is invalid or expired. Request a new one.</p>'
+                    f'<p><a href="{url_for("resend_verification")}">Resend verification email</a></p></div>')
+    db.execute("UPDATE users SET email_verified=1 WHERE id=?", (row["user_id"],))
+    db.execute("DELETE FROM email_verifications WHERE id=?", (row["id"],))
+    db.commit()
+    session["user_id"] = row["user_id"]
+    sid = secrets.token_urlsafe(32)
+    db.execute("INSERT INTO web_sessions (token, user_id, last_seen) VALUES (?,?,?)",
+               (sid, row["user_id"], int(time.time())))
+    db.commit()
+    session["sid"] = sid
+    flask_flash("Email verified — welcome to BtwnFlghts!")
+    return redirect(url_for("index"))
+
+
+@app.route("/resend-verification", methods=["GET", "POST"])
+def resend_verification():
+    """Email a fresh verification link to a not-yet-verified account."""
+    if request.method == "POST":
+        import time
+        email = request.form.get("email", "").strip().lower()
+        db = get_db()
+        db.execute("DELETE FROM email_verifications WHERE expires_at <= ?", (int(time.time()),))
+        db.commit()
+        user = db.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        if user and not user["email_verified"]:
+            if not _send_verification(db, user["id"], user["name"], email):
+                return page("Resend verification", None,
+                            '<div class="card"><h2>Resend verification</h2>'
+                            '<p class="error">Could not send the verification email right now. Try again later.</p>'
+                            f'<p><a href="{url_for("login")}">Back to log in</a></p></div>')
+        # Same message whether or not a pending account matches.
+        return page("Resend verification", None,
+                    '<div class="card"><h2>Check your email</h2>'
+                    '<p>If that email has an account waiting on verification, a new link is on its way (valid 24 hours).</p>'
+                    f'<p><a href="{url_for("login")}">Back to log in</a></p></div>')
+    return page("Resend verification", None,
+                """<div class="card"><h2>Resend verification email</h2>
+                <p class="muted">Enter your account email and we'll send a new verification link.</p>
+                <form method="post"><label>Email</label>
+                <input type="email" name="email" required autocomplete="email">
+                <button type="submit">Send verification link</button></form>
+                <p><a href="/login">Back to log in</a></p></div>""")
+
+
 ATC_AUDIO_JS = """
 (function(){
   var KEY='atc_audio';
@@ -3194,10 +3354,11 @@ def login_page(error=None):
       <div class="card"><img class="login-logo logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="login-logo logo-light-img" src="/static/logo-words-light.webp?v=3" alt="BtwnFlghts">
       <p class="tag">BtwnFlghts is where pilots share real layover intel. Check in at your overnight, leave your honest opinion of the hotels and restaurants nearby, and read what other pilots thought before you book, eat, or sleep.</p>
       {err}<form method="post" id="login_form">
-      <label>Email</label><input type="email" name="email" required autocomplete="email">
+      <label>Email or username</label><input type="text" name="email" required autocomplete="username">
       <label>Password</label><div class="pw_wrap"><input type="password" name="password" id="pw" required autocomplete="current-password"><button type="button" class="pw_toggle" id="pw_toggle">Show</button></div>
       <button type="button" id="login_btn">Log in</button></form>
       <p class="reg"><a href="/forgot-password">Forgot password?</a></p>
+      <p class="reg"><a href="/resend-verification">Didn't get a verification email?</a></p>
       <p class="reg">No account yet? <a href="/register">Register</a></p>
       <p class="copy">© 2026 BtwnFlghts</p>
       <p class="footlinks"><a href="/how-it-works">How BtwnFlghts works</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p></div>
@@ -3256,12 +3417,26 @@ def profile():
         clash = db.execute("SELECT id FROM users WHERE email = ? AND id != ?", (email, user["id"])).fetchone()
         if clash:
             return page("My Profile", user, profile_form(user), error="That email is already used by another account.")
+        username = request.form.get("username", "").strip().lower()
+        if username:
+            uerr = _username_error(db, username, exclude_id=user["id"])
+            if uerr:
+                return page("My Profile", user, profile_form(user), error=uerr)
+        else:
+            username = None
         role = request.form.get("role", "pilot")
         if role not in ("pilot", "crew", "other"):
             role = "pilot"
-        db.execute("UPDATE users SET name=?, airline=?, base=?, aircraft=?, email=?, role=? WHERE id=?",
+        try:
+            position = user["position"]
+        except (KeyError, IndexError):
+            position = None
+        if role == "pilot":
+            _p = request.form.get("position", "pilot")
+            position = _p if _p in POSITIONS else "pilot"
+        db.execute("UPDATE users SET name=?, airline=?, base=?, aircraft=?, email=?, role=?, username=?, position=? WHERE id=?",
                    (name, request.form.get("airline", "").strip(), request.form.get("base", "").strip(),
-                    request.form.get("aircraft", "").strip(), email, role, user["id"]))
+                    request.form.get("aircraft", "").strip(), email, role, username, position, user["id"]))
         db.commit()
         user = current_user()
         return page("My Profile", user, profile_form(user), flash="Profile updated.")
@@ -3587,6 +3762,14 @@ def _role_options(selected):
 def profile_form(user):
     role = user["role"] if user["role"] in ("pilot", "crew", "other") else "pilot"
     try:
+        _uname = user["username"] or ""
+    except (KeyError, IndexError):
+        _uname = ""
+    try:
+        _pos = user["position"]
+    except (KeyError, IndexError):
+        _pos = None
+    try:
         _has_photo = bool(user["profile_photo"])
     except (KeyError, IndexError):
         _has_photo = False
@@ -3603,12 +3786,15 @@ def profile_form(user):
                   f'</form>{remove_form}</div>')
     return photo_card + f"""<div class="card"><h2>My Profile</h2>
     <form method="post"><label>Name</label><input name="name" value="{esc(user['name'])}" required>
-    <label>Role</label><select name="role">{_role_options(role)}</select>
+    <label>Username</label><input name="username" value="{esc(_uname)}" autocomplete="username">
+    <label>Role</label><select name="role" id="profile_role">{_role_options(role)}</select>
+    <div id="pos_wrap"><label>Position</label><select name="position">{_position_options(_pos)}</select></div>
     <label>Airline</label><input name="airline" value="{esc(user['airline'])}">
     <label>Base</label><input name="base" value="{esc(user['base'])}">
     <label>Aircraft</label><input name="aircraft" value="{esc(user['aircraft'])}">
     <label>Email</label><input type="email" name="email" value="{esc(user['email'])}" required>
     <button type="submit">Save</button></form></div>
+    <script>(function(){{var r=document.getElementById('profile_role'),w=document.getElementById('pos_wrap');function t(){{w.style.display=(r.value==='pilot')?'':'none';}}r.addEventListener('change',t);t();}})();</script>
     <div class="card"><h2>Notification sounds</h2>
     <p class="muted">Saved on this device. Heard while the app is open.</p>
     <label>Message sound</label><select id="msg_sound"><option value="ding">Ding</option><option value="chime">Chime</option><option value="beep">Double beep</option><option value="pop">Pop</option></select>
