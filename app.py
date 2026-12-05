@@ -3341,6 +3341,7 @@ def login_page(error=None):
       .logo-light-img{{display:none!important}}
       html.light .logo-light-img{{display:block!important}}
       html.light .logo-dark-img{{display:none!important}}
+      .tagline{{font-family:'Poppins','Manrope',system-ui,sans-serif;text-align:center;font-size:15.5px;font-weight:400;font-style:italic;color:#ffffff;margin:-9px 0 16px}}
       .tag{{color:#bae6fd;font-size:14px;margin:0 0 22px}}
       label{{font-weight:600;font-size:14px}}
       input{{width:100%;padding:11px;margin:6px 0 14px;border-radius:10px;border:1px solid #475569;
@@ -3364,7 +3365,7 @@ def login_page(error=None):
         font-size:13px;opacity:.85;pointer-events:none;text-shadow:0 1px 6px #000;display:none}}
       </style></head><body><div class="bg"></div><div class="scrim"></div>
       <div class="card"><img class="login-logo logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="login-logo logo-light-img" src="/static/logo-words-light.webp?v=3" alt="BtwnFlghts">
-      <p class="tag">BtwnFlghts is where pilots share real layover intel. Check in at your overnight, leave your honest opinion of the hotels and restaurants nearby, and read what other pilots thought before you book, eat, or sleep.</p>
+      <p class="tagline">&ldquo;Life Happens Between Flights.&rdquo;</p><p class="tag">BtwnFlghts is where pilots share real layover intel. Check in at your overnight, leave your honest opinion of the hotels and restaurants nearby, and read what other pilots thought before you book, eat, or sleep.</p>
       {err}<form method="post" id="login_form">
       <label>Email or username</label><input type="text" name="email" required autocomplete="username">
       <label>Password</label><div class="pw_wrap"><input type="password" name="password" id="pw" required autocomplete="current-password"><button type="button" class="pw_toggle" id="pw_toggle">Show</button></div>
