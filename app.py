@@ -1267,14 +1267,27 @@ def places_at_coords(lat, lon, radius_miles, kind, display=None, city_hint="", t
             return centre, [], "Listing service is busy — try again in a moment."
         # Nothing usable landed in 6s (a source can finish instantly with
         # no results, e.g. Yelp with no key set): wait for the first usable
-        # results, then give the other sources a short grace.
+        # results, then give the other sources a short grace. When at least
+        # one source has already finished (empty), cap the wait at 12s — a
+        # hung source (e.g. Overpass mirrors down, ~30s to fail) must not
+        # hold the search hostage once the others have answered.
         try:
-            for fut in concurrent.futures.as_completed(futs, timeout=tail_timeout):
+            phase2_timeout = (min(12, tail_timeout)
+                              if any(f.done() for f in futs) else tail_timeout)
+            for fut in concurrent.futures.as_completed(futs, timeout=phase2_timeout):
                 first = _collect(fut, 0)
                 if first:
                     results = [first if f is fut else _collect(f, 3) for f in futs]
                     return centre, _merge_place_results(*results), None
+            # Every source finished and none had results: genuinely empty,
+            # not a service failure.
+            return centre, [], None
         except concurrent.futures.TimeoutError:
+            # Still waiting past the cap. If at least two sources already
+            # finished empty, call it empty rather than busy.
+            done_empty = sum(1 for f in futs if f.done() and not _collect(f, 0))
+            if done_empty >= 2:
+                return centre, [], None
             pass  # slow source; fall through to the busy message
         return centre, [], "Listing service is busy — try again in a moment."
     finally:
