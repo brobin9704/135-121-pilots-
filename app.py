@@ -1100,6 +1100,13 @@ def _yelp_parse(data, lat, lon, radius_miles, kind):
         dist = haversine_miles(lat, lon, blat, blon)
         if dist > radius_miles + 0.05:
             continue
+        if kind == "hotel":
+            # Yelp pads thin hotel results with non-lodging businesses
+            # (a golf club, a highway rest area). A real hotel's FIRST
+            # Yelp category is "hotels"; anything else is not a hotel.
+            cats = b.get("categories") or []
+            if not cats or cats[0].get("alias") != "hotels":
+                continue
         loc = b.get("location") or {}
         address = _short_address(loc.get("address1"), loc.get("city"),
                                  _state_code(loc.get("state")))
@@ -1241,6 +1248,12 @@ def yelp_search(lat, lon, radius_miles, kind):
     return sorted(seen.values(), key=lambda x: x["distance"])
 
 
+_HOTEL_NAME_RE = re.compile(
+    r"hotel|motel|\binn\b|suites?|resort|lodge|hostel|westin|marriott|hilton|"
+    r"hyatt|sheraton|wyndham|baymont|wingate|doubletree|courtyard|"
+    r"best western|la quinta|red roof|super 8|extended stay", re.IGNORECASE)
+
+
 def google_places_search(lat, lon, radius_miles, kind):
     """Google Places (New) Nearby Search — a fourth source, merged last.
 
@@ -1289,6 +1302,13 @@ def google_places_search(lat, lon, radius_miles, kind):
         except (KeyError, TypeError, ValueError):
             continue
         if not name:
+            continue
+        if kind == "hotel" and not _HOTEL_NAME_RE.search(name):
+            # Google mistypes some non-hotels as hotels (a convention and
+            # a private estate near DTW both claim primaryType "hotel").
+            # A real hotel's name carries a lodging or brand word; the
+            # mistyped places don't, and genuine hotels Google alone
+            # finds still surface through the other sources' records.
             continue
         dist = haversine_miles(lat, lon, plat, plon)
         if dist > radius_miles + 0.05:
@@ -5058,7 +5078,7 @@ def load_search_cache(user_id, kind, checkin):
     centre = tuple(json.loads(row["centre"])) if row["centre"] else None
     return row["radius"], centre, json.loads(row["results"] or "[]")
 
-SEARCH_RADIUS = {"hotel": 5, "restaurant": 2, "attraction": 10}
+SEARCH_RADIUS = {"hotel": 5, "restaurant": 5, "attraction": 5}
 
 def _gps_cache_lookup(user_id, kind, lat, lon, radius):
     """Cached results for a repeat Search at the same spot (rounded coords).
