@@ -1611,9 +1611,9 @@ html.light input,html.light select,html.light textarea{background:#fff;color:#0c
 html.light .muted{color:#64748b}
 html.light .tag{background:#f1f5f9;border-color:#cbd5e1}
 html.light .logout_link{color:#64748b;border-color:#cbd5e1}
-.logo-light-img{display:none}
-html.light .logo-light-img{display:block}
-html.light .logo-dark-img{display:none}
+.logo-light-img{display:none!important}
+html.light .logo-light-img{display:block!important}
+html.light .logo-dark-img{display:none!important}
 html.light .flash{background:#ecfccb;border-color:#65a30d}
 html.light .error{background:#fee2e2;border-color:#ef4444}
 html.light .rc-photo{border-color:#cbd5e1}
@@ -3153,9 +3153,9 @@ def login_page(error=None):
         border:1px solid rgba(148,163,184,.28);border-radius:18px;padding:30px 26px;box-sizing:border-box;
         box-shadow:0 18px 50px rgba(0,0,0,.45)}}
       .login-logo{{display:block;width:300px;max-width:100%;height:auto;margin:0 auto 16px}}
-      .logo-light-img{{display:none}}
-      html.light .logo-light-img{{display:block}}
-      html.light .logo-dark-img{{display:none}}
+      .logo-light-img{{display:none!important}}
+      html.light .logo-light-img{{display:block!important}}
+      html.light .logo-dark-img{{display:none!important}}
       .tag{{color:#bae6fd;font-size:14px;margin:0 0 22px}}
       label{{font-weight:600;font-size:14px}}
       input{{width:100%;padding:11px;margin:6px 0 14px;border-radius:10px;border:1px solid #475569;
