@@ -260,6 +260,7 @@ SQLITE_SCHEMA = """
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(sender_id, recipient_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (lower(username));
     CREATE TABLE IF NOT EXISTS login_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER NOT NULL REFERENCES users(id),
@@ -378,6 +379,7 @@ POSTGRES_SCHEMA = """
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(sender_id, recipient_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (lower(username));
     CREATE TABLE IF NOT EXISTS login_events (
         id SERIAL PRIMARY KEY,
         user_id INTEGER NOT NULL REFERENCES users(id),
@@ -2723,6 +2725,9 @@ def register():
             db.commit()
         except _INTEGRITY_ERRORS:
             db.rollback()
+            uerr = _username_error(db, username)
+            if uerr:
+                return page("Register", None, register_form(), error=uerr)
             return page("Register", None, register_form(), error="That email is already registered. Try logging in.")
         if not _send_verification(db, new_id, name, email):
             return page("Register", None,
@@ -3444,10 +3449,16 @@ def profile():
         elif role == "crew":
             _p = request.form.get("position_crew", "flight_attendant")
             position = _p if _p in CREW_POSITIONS else "flight_attendant"
-        db.execute("UPDATE users SET name=?, airline=?, base=?, aircraft=?, email=?, role=?, username=?, position=? WHERE id=?",
-                   (name, request.form.get("airline", "").strip(), request.form.get("base", "").strip(),
-                    request.form.get("aircraft", "").strip(), email, role, username, position, user["id"]))
-        db.commit()
+        try:
+            db.execute("UPDATE users SET name=?, airline=?, base=?, aircraft=?, email=?, role=?, username=?, position=? WHERE id=?",
+                       (name, request.form.get("airline", "").strip(), request.form.get("base", "").strip(),
+                        request.form.get("aircraft", "").strip(), email, role, username, position, user["id"]))
+            db.commit()
+        except _INTEGRITY_ERRORS:
+            db.rollback()
+            uerr = _username_error(db, username, exclude_id=user["id"]) if username else None
+            return page("My Profile", user, profile_form(user),
+                        error=uerr or "That email is already used by another account.")
         user = current_user()
         return page("My Profile", user, profile_form(user), flash="Profile updated.")
     admin_card = (f'<div class="card"><h2>Admin</h2><p><a href="{url_for("admin")}">View app stats</a> — '
