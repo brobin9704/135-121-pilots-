@@ -2689,10 +2689,15 @@ def register():
         role = request.form.get("role", "pilot")
         if role not in ("pilot", "crew", "other"):
             role = "pilot"
-        position = request.form.get("position", "pilot")
-        if position not in POSITIONS:
-            position = "pilot"
-        if role != "pilot":
+        if role == "pilot":
+            position = request.form.get("position_pilot", "pilot")
+            if position not in PILOT_POSITIONS:
+                position = "pilot"
+        elif role == "crew":
+            position = request.form.get("position_crew", "flight_attendant")
+            if position not in CREW_POSITIONS:
+                position = "flight_attendant"
+        else:
             position = None
         existing = db.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
         if existing:
@@ -2733,14 +2738,15 @@ def register_form():
     <form method="post"><label>Name</label><input name="name" required>
     <label>Username</label><input name="username" required autocomplete="username">
     <label>Role</label><select name="role" id="reg_role"><option value="pilot">Pilot</option><option value="crew">Crew</option><option value="other">Other</option></select>
-    <div id="pos_wrap"><label>Position</label><select name="position"><option value="captain">Captain</option><option value="first_officer">First Officer</option><option value="sic">SIC</option><option value="pilot" selected>Pilot</option></select></div>
+    <div id="pos_wrap_pilot"><label>Position</label><select name="position_pilot"><option value="captain">Captain</option><option value="first_officer">First Officer</option><option value="sic">SIC</option><option value="pilot" selected>Pilot</option></select></div>
+    <div id="pos_wrap_crew"><label>Position</label><select name="position_crew"><option value="flight_attendant" selected>Flight Attendant</option><option value="airmed_crew">Airmed Crew</option><option value="crew_other">Other</option></select></div>
     <label>Airline</label><input name="airline"><label>Base</label><input name="base">
     <label>Aircraft</label><input name="aircraft"><label>Email</label><input type="email" name="email" required>
     <label>Password</label><input type="password" name="password" required>
     <button type="submit">Register</button></form>
     <p class="muted">We'll email you a link to verify your email and finish signing up.</p>
     <p>Already have an account? <a href="/login">Log in</a></p></div>
-    <script>(function(){var r=document.getElementById('reg_role'),w=document.getElementById('pos_wrap');function t(){w.style.display=(r.value==='pilot')?'':'none';}r.addEventListener('change',t);t();})();</script>"""
+    <script>(function(){var r=document.getElementById('reg_role'),wp=document.getElementById('pos_wrap_pilot'),wc=document.getElementById('pos_wrap_crew');function t(){wp.style.display=(r.value==='pilot')?'':'none';wc.style.display=(r.value==='crew')?'':'none';}r.addEventListener('change',t);t();})();</script>"""
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -2784,7 +2790,7 @@ HOW_IT_WORKS_BODY = """<h1>How BtwnFlghts Works</h1>
 <div class="card info-card">
 <ol class="isteps">
 <li><span class="istep-title">Create an account</span>
-BtwnFlghts is open to all pilots and crew. Sign up with your name, email, and a password. You can add your airline, base, and aircraft type to your profile.</li>
+BtwnFlghts is open to all pilots and crew. Sign up with your name, a username, email, and a password. Pilots pick a position (Captain, First Officer, SIC, or Pilot); crew pick Flight Attendant, Airmed Crew, or Other. We email you a verification link — tap it to finish creating your account. After that, you can log in with your username or your email. You can add your airline, base, and aircraft type to your profile.</li>
 <li><span class="istep-title">Set your airport location</span>
 Tap <span class="btn-name">Locate</span>, type the airport code, and tap <span class="btn-name">&ldquo;In the area.&rdquo;</span> <span class="green-note">A green box confirms the code, city, and state agree.</span></li>
 <li><span class="istep-title">Search near you</span>
@@ -2807,7 +2813,7 @@ PRIVACY_BODY = """<h1>Privacy Policy</h1>
 <div class="card info-card">
 <h2>What BtwnFlghts collects</h2>
 <ul>
-<li><strong>Your account:</strong> your name, email address, your password (stored hashed, never in plain text), your Pilot, Crew or Other role, and your airline, base, and aircraft type.</li>
+<li><strong>Your account:</strong> your name, username, email address, your password (stored hashed, never in plain text), your Pilot, Crew or Other role and your position, and your airline, base, and aircraft type.</li>
 <li><strong>Your profile photo</strong>, if you add one. It&rsquo;s optional.</li>
 <li><strong>Your check-ins:</strong> the airport code, city, and state, the dates, and any hotel, restaurant, or attraction you attach to your stay.</li>
 <li><strong>Your reviews:</strong> the text, star rating, optional safety rating, tags, and photos. If you add a place&rsquo;s phone number or address to a review, that is stored too.</li>
@@ -3056,13 +3062,14 @@ def reset_password(token):
 
 
 # ------------------------------------------------- usernames, positions, verification
-POSITIONS = {"captain": "Captain", "first_officer": "First Officer", "sic": "SIC", "pilot": "Pilot"}
+PILOT_POSITIONS = {"captain": "Captain", "first_officer": "First Officer", "sic": "SIC", "pilot": "Pilot"}
+CREW_POSITIONS = {"flight_attendant": "Flight Attendant", "airmed_crew": "Airmed Crew", "crew_other": "Other"}
 
 
-def _position_options(selected):
-    sel = selected if selected in POSITIONS else "pilot"
+def _position_options(selected, options):
+    sel = selected if selected in options else next(iter(options))
     return "".join(f'<option value="{v}"{" selected" if v == sel else ""}>{label}</option>'
-                   for v, label in POSITIONS.items())
+                   for v, label in options.items())
 
 
 _USERNAME_RE = re.compile(r"^[a-z0-9_.]{3,20}$")
@@ -3432,8 +3439,11 @@ def profile():
         except (KeyError, IndexError):
             position = None
         if role == "pilot":
-            _p = request.form.get("position", "pilot")
-            position = _p if _p in POSITIONS else "pilot"
+            _p = request.form.get("position_pilot", "pilot")
+            position = _p if _p in PILOT_POSITIONS else "pilot"
+        elif role == "crew":
+            _p = request.form.get("position_crew", "flight_attendant")
+            position = _p if _p in CREW_POSITIONS else "flight_attendant"
         db.execute("UPDATE users SET name=?, airline=?, base=?, aircraft=?, email=?, role=?, username=?, position=? WHERE id=?",
                    (name, request.form.get("airline", "").strip(), request.form.get("base", "").strip(),
                     request.form.get("aircraft", "").strip(), email, role, username, position, user["id"]))
@@ -3788,13 +3798,14 @@ def profile_form(user):
     <form method="post"><label>Name</label><input name="name" value="{esc(user['name'])}" required>
     <label>Username</label><input name="username" value="{esc(_uname)}" autocomplete="username">
     <label>Role</label><select name="role" id="profile_role">{_role_options(role)}</select>
-    <div id="pos_wrap"><label>Position</label><select name="position">{_position_options(_pos)}</select></div>
+    <div id="pos_wrap_pilot"><label>Position</label><select name name="position_pilot">{_position_options(_pos, PILOT_POSITIONS)}</select></div>
+    <div id="pos_wrap_crew"><label>Position</label><select name="position_crew">{_position_options(_pos, CREW_POSITIONS)}</select></div>
     <label>Airline</label><input name="airline" value="{esc(user['airline'])}">
     <label>Base</label><input name="base" value="{esc(user['base'])}">
     <label>Aircraft</label><input name="aircraft" value="{esc(user['aircraft'])}">
     <label>Email</label><input type="email" name="email" value="{esc(user['email'])}" required>
     <button type="submit">Save</button></form></div>
-    <script>(function(){{var r=document.getElementById('profile_role'),w=document.getElementById('pos_wrap');function t(){{w.style.display=(r.value==='pilot')?'':'none';}}r.addEventListener('change',t);t();}})();</script>
+    <script>(function(){{var r=document.getElementById('profile_role'),wp=document.getElementById('pos_wrap_pilot'),wc=document.getElementById('pos_wrap_crew');function t(){{wp.style.display=(r.value==='pilot')?'':'none';wc.style.display=(r.value==='crew')?'':'none';}}r.addEventListener('change',t);t();}})();</script>
     <div class="card"><h2>Notification sounds</h2>
     <p class="muted">Saved on this device. Heard while the app is open.</p>
     <label>Message sound</label><select id="msg_sound"><option value="ding">Ding</option><option value="chime">Chime</option><option value="beep">Double beep</option><option value="pop">Pop</option></select>
