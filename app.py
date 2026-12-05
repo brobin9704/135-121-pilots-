@@ -1611,6 +1611,9 @@ html.light input,html.light select,html.light textarea{background:#fff;color:#0c
 html.light .muted{color:#64748b}
 html.light .tag{background:#f1f5f9;border-color:#cbd5e1}
 html.light .logout_link{color:#64748b;border-color:#cbd5e1}
+.logo-light-img{display:none}
+html.light .logo-light-img{display:block}
+html.light .logo-dark-img{display:none}
 html.light .flash{background:#ecfccb;border-color:#65a30d}
 html.light .error{background:#fee2e2;border-color:#ef4444}
 html.light .rc-photo{border-color:#cbd5e1}
@@ -2089,7 +2092,7 @@ def page(title, user, body, flash=None, error=None, chat=False):
         avatar = _topbar_avatar(user)
         logout_btn = f'<a href="{url_for("logout")}" class="logout_link topbar-logout">Log out</a>'
         chrome = (f'<div class="topbar">'
-                  f'<a href="{url_for("index")}" class="brand-logo"><img src="/static/logo-words.webp" alt="BtwnFlghts"></a>'
+                  f'<a href="{url_for("index")}" class="brand-logo"><img class="logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="logo-light-img" src="/static/logo-words-light.webp" alt="BtwnFlghts"></a>'
                   f'<nav class="topnav"><a href="{url_for("index")}" class="on">🏠 Home</a></nav>'
                   f'<div class="topbar-right">{sound_btn}{theme_btn}<span class="topbar-div"></span>{avatar}{logout_btn}</div>'
                   f'</div>')
@@ -3151,6 +3154,9 @@ def login_page(error=None):
         border:1px solid rgba(148,163,184,.28);border-radius:18px;padding:30px 26px;box-sizing:border-box;
         box-shadow:0 18px 50px rgba(0,0,0,.45)}}
       .login-logo{{display:block;width:300px;max-width:100%;height:auto;margin:0 auto 16px}}
+      .logo-light-img{{display:none}}
+      html.light .logo-light-img{{display:block}}
+      html.light .logo-dark-img{{display:none}}
       .tag{{color:#bae6fd;font-size:14px;margin:0 0 22px}}
       label{{font-weight:600;font-size:14px}}
       input{{width:100%;padding:11px;margin:6px 0 14px;border-radius:10px;border:1px solid #475569;
@@ -3173,7 +3179,7 @@ def login_page(error=None):
       .atc_hint{{position:fixed;bottom:14px;left:0;right:0;z-index:5;text-align:center;color:#cbd5e1;
         font-size:13px;opacity:.85;pointer-events:none;text-shadow:0 1px 6px #000;display:none}}
       </style></head><body><div class="bg"></div><div class="scrim"></div>
-      <div class="card"><img class="login-logo" src="/static/logo-words.webp" alt="BtwnFlghts">
+      <div class="card"><img class="login-logo logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="login-logo logo-light-img" src="/static/logo-words-light.webp" alt="BtwnFlghts">
       <p class="tag">BtwnFlghts is where pilots share real layover intel. Check in at your overnight, leave your honest opinion of the hotels and restaurants nearby, and read what other pilots thought before you book, eat, or sleep.</p>
       {err}<form method="post" id="login_form">
       <label>Email</label><input type="email" name="email" required autocomplete="email">
