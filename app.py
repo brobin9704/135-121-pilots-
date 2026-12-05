@@ -1254,7 +1254,7 @@ def google_places_search(lat, lon, radius_miles, kind):
     ranked by distance.
     """
     key = os.environ.get("GOOGLE_PLACES_API_KEY")
-    types = {"hotel": ["hotel", "motel", "lodging", "hostel"],
+    types = {"hotel": ["hotel", "motel", "hostel"],
              "restaurant": ["restaurant", "cafe", "fast_food_restaurant", "coffee_shop"],
              "attraction": ["tourist_attraction", "museum", "art_gallery", "zoo",
                             "aquarium", "amusement_park"]}.get(kind)
