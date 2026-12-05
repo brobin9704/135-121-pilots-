@@ -4423,7 +4423,7 @@ def edit_checkin():
       <div class="card"><h2>Edit check-in</h2>
       <form method="post">
       <input type="hidden" name="id" value="{checkin['id']}">
-      <label>Airport code</label><input name="airport_code" value="{esc(checkin['airport_code'] or '')}" required>
+      <label>Airport code</label><input id="airport_code" name="airport_code" value="{esc(checkin['airport_code'] or '')}" required>
       <label>State</label>{_edit_state_dd}
       <label>City</label>{_edit_city_dd}
       <label>Hotel</label><input name="hotel_place" value="{esc(checkin['hotel_place'] or '')}" placeholder="Hotel (optional)">
@@ -4432,7 +4432,7 @@ def edit_checkin():
       <label>Start date</label><input type="date" name="start_date" value="{esc(checkin['start_date'] or '')}">
       <label>End date (optional)</label><input type="date" name="end_date" value="{esc(checkin['end_date'] or '')}">
       <button type="submit">Save changes</button></form>
-      <p><a href="{url_for('index')}">Cancel</a></p></div>{CITY_DROPDOWN_JS}"""
+      <p><a href="{url_for('index')}">Cancel</a></p></div>{CITY_DROPDOWN_JS}{AUTOFILL_JS}"""
     return page("Edit check-in", user, body)
 
 
