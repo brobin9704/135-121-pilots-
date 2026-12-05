@@ -2093,7 +2093,6 @@ def page(title, user, body, flash=None, error=None, chat=False):
         logout_btn = f'<a href="{url_for("logout")}" class="logout_link topbar-logout">Log out</a>'
         chrome = (f'<div class="topbar">'
                   f'<a href="{url_for("index")}" class="brand-logo"><img class="logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="logo-light-img" src="/static/logo-words-light.webp?v=3" alt="BtwnFlghts"></a>'
-                  f'<nav class="topnav"><a href="{url_for("index")}" class="on">🏠 Home</a></nav>'
                   f'<div class="topbar-right">{sound_btn}{theme_btn}<span class="topbar-div"></span>{avatar}{logout_btn}</div>'
                   f'</div>')
         after = (f'{MINIMAP_JS}'
