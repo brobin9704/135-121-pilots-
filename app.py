@@ -1404,6 +1404,10 @@ ol.isteps li::before{content:counter(istep);position:absolute;left:0;top:0;width
 .home-grid>*,.home-stack>*,.reviews-grid>*{min-width:0}
 input,select,textarea{width:100%;padding:10px;margin:6px 0 12px;border-radius:8px;border:1px solid #1d4a6b;background:rgba(6,34,64,.82);color:#f2f8ff;box-sizing:border-box;font-size:16px}
 input[type="checkbox"],input[type="radio"]{width:auto;min-height:24px;min-width:24px}
+.pw_wrap{position:relative}
+.pw_wrap input{padding-right:64px}
+.pw_toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:auto;background:none;border:0;color:#38bdf8;font-weight:600;font-size:13px;cursor:pointer;padding:6px 8px;margin:0;min-height:0}
+html.light .pw_toggle{color:#0284c7}
 button,.btn-primary{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff;border:0;padding:12px 16px;border-radius:10px;font-size:16px;font-weight:700;cursor:pointer;width:100%;box-sizing:border-box;touch-action:manipulation;min-height:44px}
 form[style*="inline"] button{min-height:36px}
 label{font-weight:600}.muted{color:#a9cdec}.stars{color:#f5b93f;letter-spacing:2px}
@@ -2747,11 +2751,12 @@ def register_form():
     <div id="pos_wrap_crew"><label>Position</label><select name="position_crew"><option value="flight_attendant" selected>Flight Attendant</option><option value="airmed_crew">Airmed Crew</option><option value="crew_other">Other</option></select></div>
     <label>Airline</label><input name="airline"><label>Base</label><input name="base">
     <label>Aircraft</label><input name="aircraft"><label>Email</label><input type="email" name="email" required>
-    <label>Password</label><input type="password" name="password" required>
+    <label>Password</label><div class="pw_wrap"><input type="password" name="password" required autocomplete="new-password"><button type="button" class="pw_toggle">Show</button></div>
     <button type="submit">Register</button></form>
     <p class="muted">We'll email you a link to verify your email and finish signing up.</p>
     <p>Already have an account? <a href="/login">Log in</a></p></div>
-    <script>(function(){var r=document.getElementById('reg_role'),wp=document.getElementById('pos_wrap_pilot'),wc=document.getElementById('pos_wrap_crew');function t(){wp.style.display=(r.value==='pilot')?'':'none';wc.style.display=(r.value==='crew')?'':'none';}r.addEventListener('change',t);t();})();</script>"""
+    <script>(function(){var r=document.getElementById('reg_role'),wp=document.getElementById('pos_wrap_pilot'),wc=document.getElementById('pos_wrap_crew');function t(){wp.style.display=(r.value==='pilot')?'':'none';wc.style.display=(r.value==='crew')?'':'none';}r.addEventListener('change',t);t();})();</script>
+    <script>document.querySelectorAll('.pw_toggle').forEach(function(b){b.addEventListener('click',function(){var i=b.parentElement.querySelector('input');var s=i.type==='password';i.type=s?'text':'password';b.textContent=s?'Hide':'Show';});});</script>"""
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -3831,9 +3836,10 @@ def profile_form(user):
     <button type="button" id="push_disable" onclick="pccPushDisable()" style="width:auto;display:none">Disable notifications</button></div>{PUSH_JS}
     <div class="card"><h2>Change password</h2>
     <form method="post"><input type="hidden" name="form" value="password">
-    <label>Current password</label><input type="password" name="current_password" required autocomplete="current-password">
-    <label>New password (at least 8 characters)</label><input type="password" name="new_password" required autocomplete="new-password">
-    <button type="submit">Change password</button></form></div>"""
+    <label>Current password</label><div class="pw_wrap"><input type="password" name="current_password" required autocomplete="current-password"><button type="button" class="pw_toggle">Show</button></div>
+    <label>New password (at least 8 characters)</label><div class="pw_wrap"><input type="password" name="new_password" required autocomplete="new-password"><button type="button" class="pw_toggle">Show</button></div>
+    <button type="submit">Change password</button></form></div>
+    <script>document.querySelectorAll('.pw_toggle').forEach(function(b){{b.addEventListener('click',function(){{var i=b.parentElement.querySelector('input');var s=i.type==='password';i.type=s?'text':'password';b.textContent=s?'Hide':'Show';}});}});</script>"""
 
 @app.route("/")
 @login_required
