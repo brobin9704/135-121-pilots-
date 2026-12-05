@@ -4341,16 +4341,37 @@ def friends_on_map(db, user):
 
 
 def friends_nearby_html(db, user, checkin):
-    """Friends whose current check-in matches the user's check-in area."""
+    """Friends in the same area: checked in at an airport within 25 miles
+    of the user's check-in airport, measured airport-to-airport on the
+    bundled dataset coordinates (never anyone's phone location). When
+    either airport has no bundled coordinates, the older same-airport /
+    same-city match decides, so nobody who showed up before disappears.
+    Nearest first."""
     friend_rows = db.execute(
         "SELECT u.* FROM friends f JOIN users u ON u.id = f.friend_id WHERE f.user_id = ?", (user["id"],)
     ).fetchall()
-    nearby = []
+    my_coords = None
+    if checkin:
+        my_coords = AIRPORT_COORDS.get((checkin["airport_code"] or "").strip().upper())
+    scored = []
     for fr in friend_rows:
         fc = current_checkin(fr["id"])
-        if checkin and fc and (fc["airport_code"].upper() == checkin["airport_code"].upper()
-                               or fc["city"].strip().lower() == checkin["city"].strip().lower()):
-            nearby.append(f"{_avatar_html(fr['id'], 28)}{esc(fr['name'])} — {checkin_label(fc)}")
+        if not (checkin and fc):
+            continue
+        fc_coords = AIRPORT_COORDS.get((fc["airport_code"] or "").strip().upper())
+        if my_coords and fc_coords:
+            dist = haversine_miles(my_coords[0], my_coords[1], fc_coords[0], fc_coords[1])
+            if dist > 25:
+                continue
+        elif not ((fc["airport_code"] or "").upper() == (checkin["airport_code"] or "").upper()
+                  or (fc["city"] or "").strip().lower() == (checkin["city"] or "").strip().lower()):
+            continue
+        else:
+            dist = 0.0
+        scored.append((dist, fr, fc))
+    scored.sort(key=lambda t: t[0])
+    nearby = [f"{_avatar_html(fr['id'], 28)}{esc(fr['name'])} — {checkin_label(fc)}"
+              for _dist, fr, fc in scored]
     nearby_html = "".join(f"<li>{n}</li>" for n in nearby) or "<li class='muted'>No friends checked in to the same area.</li>"
     try:
         _pending = db.execute(
