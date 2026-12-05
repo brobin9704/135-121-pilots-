@@ -761,6 +761,10 @@ _GENERIC_NAME_WORDS = {
     "pub", "eatery", "diner", "bistro", "lounge", "house", "food", "foods",
     "market", "deli", "express", "cuisine", "the", "and", "of", "tap",
     "taphouse", "authentic", "gourmet", "burgers", "brews",
+    # Lodging type word: "Eagle Crest Resort" vs "Ann Arbor Marriott
+    # Ypsilanti at Eagle Crest" is one property listed two ways; the
+    # word "resort" must not be what keeps the two cards apart.
+    "resort",
 }
 
 def _normalize_place_name(name):
