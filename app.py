@@ -1050,7 +1050,7 @@ def _merge_place_results(*sources):
 
     Earlier sources win on a duplicate; later ones only add places the
     earlier ones missed. Sorted nearest first. Priority is Overpass, then
-    Nominatim, then Yelp.
+    Nominatim, then Yelp, then Google Places.
     """
     merged = {}
     for src in sources:
@@ -1241,6 +1241,75 @@ def yelp_search(lat, lon, radius_miles, kind):
     return sorted(seen.values(), key=lambda x: x["distance"])
 
 
+def google_places_search(lat, lon, radius_miles, kind):
+    """Google Places (New) Nearby Search — a fourth source, merged last.
+
+    Pro field mask only (name, address, location, types): rating, review
+    count, phone and photo are Enterprise-priced fields, and Yelp already
+    fills them in the merge when it has the same place. Returns standard
+    result dicts, nearest first, or [] when the key is unset, the request
+    fails, or the kind has no Places category (FBOs). Never raises — a
+    dead Google must never break the search. Key comes from the
+    GOOGLE_PLACES_API_KEY env var. One call per search (20 places max),
+    ranked by distance.
+    """
+    key = os.environ.get("GOOGLE_PLACES_API_KEY")
+    types = {"hotel": ["hotel", "motel", "lodging", "hostel"],
+             "restaurant": ["restaurant", "cafe", "fast_food_restaurant", "coffee_shop"],
+             "attraction": ["tourist_attraction", "museum", "art_gallery", "zoo",
+                            "aquarium", "amusement_park"]}.get(kind)
+    if not key or not types:
+        return []
+    body = json.dumps({
+        "includedTypes": types,
+        "maxResultCount": 20,
+        "rankPreference": "DISTANCE",
+        "locationRestriction": {"circle": {
+            "center": {"latitude": lat, "longitude": lon},
+            "radius": min(radius_miles * 1609.34, 50000.0)}},
+    }).encode("utf-8")
+    try:
+        req = urllib.request.Request(
+            "https://places.googleapis.com/v1/places:searchNearby",
+            data=body, method="POST",
+            headers={"Content-Type": "application/json",
+                     "X-Goog-Api-Key": key,
+                     "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.location,places.types",
+                     "User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return []
+    out = []
+    for p in (data or {}).get("places", []) or []:
+        try:
+            loc = p.get("location") or {}
+            plat, plon = float(loc["latitude"]), float(loc["longitude"])
+            name = (p.get("displayName") or {}).get("text") or ""
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not name:
+            continue
+        dist = haversine_miles(lat, lon, plat, plon)
+        if dist > radius_miles + 0.05:
+            continue
+        address = p.get("formattedAddress") or ""
+        if address.endswith(", USA"):
+            address = address[:-5]
+        out.append({
+            "name": name, "brand": "",
+            "lat": plat, "lon": plon,
+            "address": address,
+            "phone": "", "website": "", "cuisine": "", "hours": "",
+            "atype": kind,
+            "distance": round(dist, 1),
+            "rating": None, "review_count": None,
+            "image": "",
+        })
+    out.sort(key=lambda x: x["distance"])
+    return out
+
+
 def places_at_coords(lat, lon, radius_miles, kind, display=None, city_hint="", tail_timeout=30):
     """Real results around a coordinate pair, crosschecked across sources.
 
@@ -1276,7 +1345,8 @@ def places_at_coords(lat, lon, radius_miles, kind, display=None, city_hint="", t
     over_fut = _SEARCH_POOL.submit(_overpass_results)
     nom_fut = _SEARCH_POOL.submit(nominatim_fallback, lat, lon, radius_miles, kind, city_hint)
     yelp_fut = _SEARCH_POOL.submit(yelp_search, lat, lon, radius_miles, kind)
-    futs = [over_fut, nom_fut, yelp_fut]
+    goog_fut = _SEARCH_POOL.submit(google_places_search, lat, lon, radius_miles, kind)
+    futs = [over_fut, nom_fut, yelp_fut, goog_fut]
 
     def _collect(fut, timeout):
         try:
