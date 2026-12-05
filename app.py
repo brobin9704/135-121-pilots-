@@ -698,7 +698,7 @@ def geocode_place(query):
 def _overpass_one(base, data):
     import json
     req = urllib.request.Request(base, data=data, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with urllib.request.urlopen(req, timeout=10) as resp:
         return json.loads(resp.read().decode("utf-8")).get("elements", [])
 
 def overpass_query(lat, lon, radius_miles, amenity_filter):
@@ -706,7 +706,7 @@ def overpass_query(lat, lon, radius_miles, amenity_filter):
     import concurrent.futures
     radius_m = int(radius_miles * 1609.34)
     ql = (
-        f'[out:json][timeout:25];'
+        f'[out:json][timeout:9];'
         f'(node[{amenity_filter}](around:{radius_m},{lat},{lon});'
         f'way[{amenity_filter}](around:{radius_m},{lat},{lon}););'
         f'out center tags;'
