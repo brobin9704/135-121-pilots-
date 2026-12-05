@@ -1378,15 +1378,22 @@ def places_at_coords(lat, lon, radius_miles, kind, display=None, city_hint="", t
         except Exception:
             return []
 
+    def _grace(fut):
+        # Yelp is the only source with photos and ratings, and its work
+        # grows with the radius (sub-area tiling), so at wide radii it
+        # needs a longer grace than the others — a flat 3s cut it off
+        # entirely at 10 miles and every card lost its picture.
+        return 10 if fut is yelp_fut else 3
+
     try:
         concurrent.futures.wait(futs, timeout=6,
                                 return_when=concurrent.futures.FIRST_COMPLETED)
         landed = [_collect(f, 0) for f in futs]
         if any(landed):
-            # At least one source landed with results: give the others a 3s
+            # At least one source landed with results: give the others a
             # grace, then merge in priority order (Overpass, Nominatim,
             # Yelp) regardless of who finished first.
-            results = [r if r else _collect(f, 3) for f, r in zip(futs, landed)]
+            results = [r if r else _collect(f, _grace(f)) for f, r in zip(futs, landed)]
             merged = _merge_place_results(*results)
             if merged:
                 return centre, merged, None
@@ -1403,7 +1410,7 @@ def places_at_coords(lat, lon, radius_miles, kind, display=None, city_hint="", t
             for fut in concurrent.futures.as_completed(futs, timeout=phase2_timeout):
                 first = _collect(fut, 0)
                 if first:
-                    results = [first if f is fut else _collect(f, 3) for f in futs]
+                    results = [first if f is fut else _collect(f, _grace(f)) for f in futs]
                     return centre, _merge_place_results(*results), None
             # Every source finished and none had results: genuinely empty,
             # not a service failure.
