@@ -1919,6 +1919,11 @@ LOCMAP_JS = """
   var map=null,loaded=false,loading=false;
   var meMarker=null,meCircle=null,myPos=null;
   var friendGroup=null,friendsOn=false,savedView=null,pendingFriends=false,noteTimer=null;
+  // Google Maps is the primary provider when the browser key is set
+  // (window.__gmapsLoad comes from the page bootstrap); any failure —
+  // no key, blocked load, auth error — settles on Leaflet instead.
+  var provider=null,providerWait=[];
+  var gmap=null,gMe=null,gCircle=null,gOverlays=[],gInfo=null,gSavedView=null;
   function say(t){ if(msg)msg.textContent=t; }
   function fsay(t){ if(fmsg)fmsg.textContent=t; }
   function note(t){
@@ -1940,6 +1945,24 @@ LOCMAP_JS = """
     s.onerror=function(){ loading=false; say('Could not load the map. Check your connection and try again.'); };
     document.head.appendChild(s);
   }
+  function withProvider(cb){
+    if(provider){ cb(); return; }
+    providerWait.push(cb);
+    if(providerWait.length>1)return;
+    function settle(p){
+      provider=p;
+      var c=providerWait; providerWait=[];
+      c.forEach(function(f){ f(); });
+    }
+    if(window.__gmapsLoad){
+      window.__gmapsLoad(function(ok){
+        if(ok)settle('g');
+        else loadLeaflet(function(){ settle('l'); });
+      });
+    }else{
+      loadLeaflet(function(){ settle('l'); });
+    }
+  }
   function friendIcon(g){
     var f=(g.friends&&g.friends.length)?g.friends[0]:null;
     var initial=f?escHtml(f.initial||'?'):'?';
@@ -1949,7 +1972,56 @@ LOCMAP_JS = """
     var html='<div class="friend-pin2"><div class="friend-pin-face">'+face+'</div>'+badge+'</div>';
     return L.divIcon({className:'friend-pin-wrap',html:html,iconSize:[40,40],iconAnchor:[20,20]});
   }
+  function friendLines(g){
+    return g.names.map(function(n){
+      return '<strong>'+escHtml(n)+'</strong> — '+escHtml(g.code)+' · '+escHtml(g.city)+(g.state?', '+escHtml(g.state):'');
+    }).join('<br>');
+  }
+  function makeFriendOverlay(g){
+    function Ov(){ this.div=null; }
+    Ov.prototype=new google.maps.OverlayView();
+    Ov.prototype.onAdd=function(){
+      var f=(g.friends&&g.friends.length)?g.friends[0]:null;
+      var initial=f?escHtml(f.initial||'?'):'?';
+      var face='<span class="friend-pin-initial">'+initial+'</span>';
+      if(f&&f.photo)face+='<img src="'+escHtml(f.photo)+'" alt="" onerror="this.remove()">';
+      var badge=(g.friends&&g.friends.length>1)?'<span class="friend-pin-count">'+g.friends.length+'</span>':'';
+      var d=document.createElement('div');
+      d.className='friend-pin-wrap';
+      d.style.position='absolute';
+      d.style.cursor='pointer';
+      d.innerHTML='<div class="friend-pin2"><div class="friend-pin-face">'+face+'</div>'+badge+'</div>';
+      d.addEventListener('click',function(){
+        if(!gInfo)gInfo=new google.maps.InfoWindow();
+        gInfo.setContent(friendLines(g));
+        gInfo.setPosition({lat:g.lat,lng:g.lon});
+        gInfo.open(gmap);
+      });
+      this.div=d;
+      this.getPanes().overlayMouseTarget.appendChild(d);
+    };
+    Ov.prototype.draw=function(){
+      if(!this.div)return;
+      var p=this.getProjection().fromLatLngToDivPixel(new google.maps.LatLng(g.lat,g.lon));
+      if(p){ this.div.style.left=(p.x-20)+'px'; this.div.style.top=(p.y-20)+'px'; }
+    };
+    Ov.prototype.onRemove=function(){
+      if(this.div&&this.div.parentNode)this.div.parentNode.removeChild(this.div);
+      this.div=null;
+    };
+    return new Ov();
+  }
   function fitFriends(){
+    if(provider==='g'){
+      var gpts=FRIENDS.map(function(g){return {lat:g.lat,lng:g.lon};});
+      if(myPos)gpts.push({lat:myPos.lat,lng:myPos.lon});
+      if(gpts.length>1){
+        var b=new google.maps.LatLngBounds();
+        gpts.forEach(function(p){ b.extend(p); });
+        gmap.fitBounds(b,36);
+      }else if(gpts.length){ gmap.setCenter(gpts[0]); gmap.setZoom(10); }
+      return;
+    }
     var pts=FRIENDS.map(function(g){return [g.lat,g.lon];});
     if(myPos)pts.push([myPos.lat,myPos.lon]);
     if(pts.length>1)map.fitBounds(pts,{padding:[36,36]});
@@ -1957,14 +2029,23 @@ LOCMAP_JS = """
   }
   function showFriends(){
     if(!FRIENDS.length){ note('No friends checked in right now'); return; }
-    if(!map){ pendingFriends=true; locate(); return; }
+    if(!map&&!gmap){ pendingFriends=true; locate(); return; }
+    if(provider==='g'){
+      if(!gOverlays.length){
+        FRIENDS.forEach(function(g){ gOverlays.push(makeFriendOverlay(g)); });
+      }
+      gSavedView={center:gmap.getCenter(),zoom:gmap.getZoom()};
+      gOverlays.forEach(function(o){ o.setMap(gmap); });
+      friendsOn=true;
+      if(fbtn)fbtn.textContent='Hide friends';
+      fsay('');
+      fitFriends();
+      return;
+    }
     if(!friendGroup){
       friendGroup=L.layerGroup();
       FRIENDS.forEach(function(g){
-        var lines=g.names.map(function(n){
-          return '<strong>'+escHtml(n)+'</strong> \\u2014 '+escHtml(g.code)+' \\u00B7 '+escHtml(g.city)+(g.state?', '+escHtml(g.state):'');
-        });
-        L.marker([g.lat,g.lon],{icon:friendIcon(g)}).bindPopup(lines.join('<br>')).addTo(friendGroup);
+        L.marker([g.lat,g.lon],{icon:friendIcon(g)}).bindPopup(friendLines(g)).addTo(friendGroup);
       });
     }
     savedView={center:map.getCenter(),zoom:map.getZoom()};
@@ -1975,35 +2056,66 @@ LOCMAP_JS = """
     fitFriends();
   }
   function hideFriends(){
+    if(provider==='g'){
+      gOverlays.forEach(function(o){ o.setMap(null); });
+      friendsOn=false;
+      if(fbtn)fbtn.textContent='Show friends';
+      if(gmap&&gSavedView){ gmap.setCenter(gSavedView.center); gmap.setZoom(gSavedView.zoom); }
+      gSavedView=null;
+      return;
+    }
     if(map&&friendGroup)map.removeLayer(friendGroup);
     friendsOn=false;
     if(fbtn)fbtn.textContent='Show friends';
     if(map&&savedView)map.setView(savedView.center,savedView.zoom);
     savedView=null;
   }
+  function locateLeaflet(pos){
+    var lat=pos.coords.latitude,lon=pos.coords.longitude;
+    myPos={lat:lat,lon:lon};
+    div.style.display='block';
+    if(!map){
+      map=L.map('locmap').setView([lat,lon],14);
+      div._leaflet=map;
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+        maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+      }).addTo(map);
+    }else if(!friendsOn){ map.setView([lat,lon],14); }
+    if(meMarker)map.removeLayer(meMarker);
+    if(meCircle)map.removeLayer(meCircle);
+    meMarker=L.marker([lat,lon]).addTo(map).bindPopup('You are here');
+    if(pos.coords.accuracy)meCircle=L.circle([lat,lon],{radius:pos.coords.accuracy}).addTo(map);
+    if(friendsOn){ fitFriends(); }else{ meMarker.openPopup(); }
+    setTimeout(function(){ map.invalidateSize(); },100);
+    say('');
+    if(pendingFriends){ pendingFriends=false; showFriends(); }
+  }
+  function locateGoogle(pos){
+    var lat=pos.coords.latitude,lon=pos.coords.longitude;
+    myPos={lat:lat,lon:lon};
+    div.style.display='block';
+    var center={lat:lat,lng:lon};
+    if(!gmap){
+      gmap=new google.maps.Map(div,{center:center,zoom:14,clickableIcons:false});
+      div._gmap=gmap;
+    }else if(!friendsOn){ gmap.setCenter(center); gmap.setZoom(14); }
+    if(gMe)gMe.setMap(null);
+    if(gCircle)gCircle.setMap(null);
+    gMe=new google.maps.Marker({position:center,map:gmap});
+    if(!gInfo)gInfo=new google.maps.InfoWindow({content:'You are here'});
+    gInfo.setContent('You are here');
+    if(pos.coords.accuracy)gCircle=new google.maps.Circle({map:gmap,center:center,radius:pos.coords.accuracy,strokeColor:'#0086E8',strokeOpacity:.7,strokeWeight:1,fillColor:'#0086E8',fillOpacity:.14});
+    if(friendsOn){ fitFriends(); }else{ gInfo.open(gmap,gMe); }
+    say('');
+    if(pendingFriends){ pendingFriends=false; showFriends(); }
+  }
   function locate(){
     if(!navigator.geolocation){ say('Location is not available on this device.'); return; }
-    say('Getting your location\u2026');
+    say('Getting your location…');
     navigator.geolocation.getCurrentPosition(function(pos){
-      loadLeaflet(function(){
-        var lat=pos.coords.latitude,lon=pos.coords.longitude;
-        myPos={lat:lat,lon:lon};
-        div.style.display='block';
-        if(!map){
-          map=L.map('locmap').setView([lat,lon],14);
-          div._leaflet=map;
-          L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
-            maxZoom:19,attribution:'\u00a9 <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-          }).addTo(map);
-        }else if(!friendsOn){ map.setView([lat,lon],14); }
-        if(meMarker)map.removeLayer(meMarker);
-        if(meCircle)map.removeLayer(meCircle);
-        meMarker=L.marker([lat,lon]).addTo(map).bindPopup('You are here');
-        if(pos.coords.accuracy)meCircle=L.circle([lat,lon],{radius:pos.coords.accuracy}).addTo(map);
-        if(friendsOn){ fitFriends(); }else{ meMarker.openPopup(); }
-        setTimeout(function(){ map.invalidateSize(); },100);
-        say('');
-        if(pendingFriends){ pendingFriends=false; showFriends(); }
+      withProvider(function(){
+        if(provider==='g')locateGoogle(pos);
+        else locateLeaflet(pos);
       });
     },function(err){
       pendingFriends=false;
@@ -2231,6 +2343,39 @@ OG_HEAD = ('<meta name="description" content="Crew-rated hotels, restaurants, at
            '<meta name="twitter:image" content="https://btwnflghts.com/static/og-image2.jpg">')
 
 
+def gmaps_bootstrap():
+    """Google Maps JavaScript API loader, emitted once per page before the
+    map scripts. Carries the browser key (referrer-locked to
+    btwnflghts.com, Maps JavaScript API only — public by design) and a
+    window.__gmapsLoad(cb): cb(true) once the API is ready, cb(false) on
+    any failure (blocked load, auth error, 8s timeout), so every map can
+    fall back to Leaflet. Empty string when no key is configured, which
+    keeps Leaflet the only provider."""
+    key = os.environ.get("GOOGLE_MAPS_BROWSER_KEY") or ""
+    if not key:
+        return ""
+    return ("<script>window.__gmapsKey='" + key + "';"
+            "window.__gmapsState=0;window.__gmapsCbs=[];"
+            "window.__gmapsLoad=function(cb){"
+            "if(window.__gmapsState===2){cb(true);return;}"
+            "if(window.__gmapsState===3){cb(false);return;}"
+            "window.__gmapsCbs.push(cb);"
+            "if(window.__gmapsState===1)return;"
+            "window.__gmapsState=1;"
+            "var done=function(ok){if(window.__gmapsState===3)return;"
+            "window.__gmapsState=ok?2:3;"
+            "var c=window.__gmapsCbs;window.__gmapsCbs=[];"
+            "c.forEach(function(f){try{f(ok);}catch(e){}});};"
+            "window.__gmapsReady=function(){done(true);};"
+            "window.gm_authFailure=function(){done(false);};"
+            "var s=document.createElement('script');"
+            "s.src='https://maps.googleapis.com/maps/api/js?key='+encodeURIComponent(window.__gmapsKey)+'&v=weekly&callback=__gmapsReady';"
+            "s.onerror=function(){done(false);};"
+            "document.head.appendChild(s);"
+            "setTimeout(function(){if(window.__gmapsState===1)done(false);},8000);"
+            "};</script>")
+
+
 def page(title, user, body, flash=None, error=None, chat=False):
     msg = f'<div class="flash">{flash}</div>' if flash else ""
     err = f'<div class="error">{error}</div>' if error else ""
@@ -2247,7 +2392,7 @@ def page(title, user, body, flash=None, error=None, chat=False):
                   f'<a href="{url_for("index")}" class="brand-logo"><img class="logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="logo-light-img" src="/static/logo-words-light.webp?v=3" alt="BtwnFlghts"><span class="brand-tag">&ldquo;Life Happens Between Flights.&rdquo;</span></a>'
                   f'<div class="topbar-right">{sound_btn}{theme_btn}<span class="topbar-div"></span>{avatar}{logout_btn}</div>'
                   f'</div>')
-        after = (f'{MINIMAP_JS}'
+        after = (f'{gmaps_bootstrap()}{MINIMAP_JS}'
                  '<script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/sw.js");}</script>'
                  f'{SOUND_JS}'
                  f'{RESULT_SEARCH_JS}'
@@ -2412,7 +2557,42 @@ MINIMAP_JS = """
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(m);
   }
   function escHtml(s){return String(s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
-  function init(){
+  function initGoogle(){
+    singles.forEach(function(d){
+      var lat=parseFloat(d.getAttribute('data-lat')),lon=parseFloat(d.getAttribute('data-lon'));
+      if(!isFinite(lat)||!isFinite(lon))return;
+      var m=new google.maps.Map(d,{center:{lat:lat,lng:lon},zoom:15,disableDefaultUI:true,gestureHandling:'cooperative',clickableIcons:false});
+      d._gmap=m;
+      new google.maps.Marker({position:{lat:lat,lng:lon},map:m});
+    });
+    multis.forEach(function(d){
+      var markers;
+      try{markers=JSON.parse(d.getAttribute('data-markers'));}catch(e){return;}
+      if(!markers||!markers.length)return;
+      var m=new google.maps.Map(d,{center:{lat:markers[0].lat,lng:markers[0].lon},zoom:12,disableDefaultUI:true,gestureHandling:'cooperative',clickableIcons:false});
+      d._gmap=m;
+      var bounds=new google.maps.LatLngBounds();
+      var iw=new google.maps.InfoWindow();
+      var n=0;
+      markers.forEach(function(p){
+        if(!isFinite(p.lat)||!isFinite(p.lon))return;
+        var pos={lat:p.lat,lng:p.lon};
+        var mk;
+        if(p.you){
+          mk=new google.maps.Marker({position:pos,map:m,icon:{path:google.maps.SymbolPath.CIRCLE,scale:11,fillColor:'#0086E8',fillOpacity:1,strokeColor:'#ffffff',strokeWeight:3}});
+          mk.addListener('click',function(){iw.setContent('You are here');iw.open(m,mk);});
+        }else{
+          var opts={position:pos,map:m};
+          if(p.num)opts.label={text:String(p.num),color:'#ffffff',fontWeight:'700',fontSize:'13px'};
+          mk=new google.maps.Marker(opts);
+          (function(mm,name){mm.addListener('click',function(){iw.setContent(escHtml(name));iw.open(m,mm);});})(mk,p.name||'');
+        }
+        bounds.extend(pos); n++;
+      });
+      if(n>1)m.fitBounds(bounds,24);
+    });
+  }
+  function initLeaflet(){
     singles.forEach(function(d){
       var lat=parseFloat(d.getAttribute('data-lat')),lon=parseFloat(d.getAttribute('data-lon'));
       if(!isFinite(lat)||!isFinite(lon))return;
@@ -2450,9 +2630,18 @@ MINIMAP_JS = """
       setTimeout(function(){m.invalidateSize();},150);
     });
   }
-  if(window.L&&window.L.map){init();return;}
-  var l=document.createElement('link');l.rel='stylesheet';l.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';document.head.appendChild(l);
-  var s=document.createElement('script');s.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';s.onload=init;document.head.appendChild(s);
+  function leafletStart(){
+    if(window.L&&window.L.map){initLeaflet();return;}
+    var l=document.createElement('link');l.rel='stylesheet';l.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';document.head.appendChild(l);
+    var s=document.createElement('script');s.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';s.onload=initLeaflet;document.head.appendChild(s);
+  }
+  // Google Maps first when the browser key is set; Leaflet on any failure.
+  if(window.__gmapsLoad){
+    window.__gmapsLoad(function(ok){
+      if(ok){ try{ initGoogle(); }catch(e){ leafletStart(); } }
+      else leafletStart();
+    });
+  } else leafletStart();
 })();
 </script>
 """
@@ -2520,6 +2709,7 @@ function pccToggleMap(){
   if(!hidden){
     var d=document.querySelector('.resultsmap');
     if(d&&d._leaflet){d._leaflet.invalidateSize();}
+    if(d&&d._gmap&&window.google&&google.maps){try{google.maps.event.trigger(d._gmap,'resize');}catch(e){}}
   }
 }
 (function(){
@@ -2532,6 +2722,7 @@ function pccToggleMap(){
 function pccInvalidateMaps(){
   document.querySelectorAll('.resultsmap,.minimap,#locmap').forEach(function(d){
     if(d&&d._leaflet){try{d._leaflet.invalidateSize();}catch(e){}}
+    if(d&&d._gmap&&window.google&&google.maps){try{google.maps.event.trigger(d._gmap,'resize');}catch(e){}}
   });
 }
 var _pccRsz=null;
