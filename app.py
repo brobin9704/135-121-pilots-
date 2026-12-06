@@ -5517,23 +5517,19 @@ def _crew_for_places(kind, names, user):
 
 def _fbo_results_html(kind, data, user, with_map=True):
     """FBO list in the rendition's compact row design: name (device-map
-    link, logo where listed), a meta line with the distance FROM THE
-    CHECK-IN AIRPORT, up to 3 pilot tags, an Add review link, and a
-    tap-to-call phone link on the right. Distances here are airport-based
-    (FBO location comes from the check-in airport code), never "from you"
-    — except the legacy /fbos GPS fragment, whose centre is the phone fix
-    and whose distances really are from the phone."""
+    link, logo where listed), a meta line (brand / address), up to 3 pilot
+    tags, an Add review link, and a tap-to-call phone link on the right.
+    No count and no distances anywhere in the list (Bobby, 2026-12-05:
+    "just list the fbos")."""
     centre, results, error, radius, place = data
     kind_label = _kind_label(kind)
     if error and not results:
         return f'<div class="error">{esc(error)}</div>'
     if centre:
         lat, lon, display = centre
-        header = f"<h2>{len(results)} {kind_label}s within {radius} mi of {esc(display)}</h2>"
-    else:
-        header = f"<h2>{len(results)} {kind_label}s within {radius} mi</h2>"
+    header = ""
     if not results:
-        return header + '<p class="muted">No places found in that radius.</p>'
+        return '<p class="muted">No FBOs found.</p>'
     markers = []
     if centre:
         markers.append({"lat": lat, "lon": lon, "name": "You are here", "you": True})
@@ -5550,7 +5546,6 @@ def _fbo_results_html(kind, data, user, with_map=True):
                    '<p class="muted" id="result_count" style="margin:4px 0"></p>'
                    '<p class="muted" id="result_none" style="display:none">No places match.</p>')
     code = ((place["airport_code"] or "").strip().upper() if place else "")
-    gps_basis = bool(centre and centre[2] == "your current location")
     crew = _crew_for_places("fbo", [r["name"] for r in results], user)
     rows = ""
     for r in results:
@@ -5566,13 +5561,6 @@ def _fbo_results_html(kind, data, user, with_map=True):
         logo_html = (f'<img class="fbo-logo" src="{esc(r["logo"])}" alt="" loading="lazy">'
                      if r.get("logo") else "")
         meta_parts = []
-        d = r.get("distance")
-        if gps_basis:
-            meta_parts.append(f"{d} mi from you" if d else "On field")
-        elif d:
-            meta_parts.append(f"{d} mi from {code}" if code else f"{d} mi")
-        elif code:
-            meta_parts.append(f"On field at {code}")
         if r.get("brand") and r["brand"] != r["name"]:
             meta_parts.append(esc(r["brand"]))
         if r.get("address"):
