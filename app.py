@@ -3284,16 +3284,16 @@ def _to_device_dt(ts):
 
 
 def _fmt_stamp(ts):
-    """A stored timestamp as 'YYYY-MM-DD HH:MM ZZZ' in the device zone."""
+    """A stored timestamp as 'MM/DD/YYYY HH:MM ZZZ' in the device zone."""
     dt = _to_device_dt(ts)
-    return dt.strftime("%Y-%m-%d %H:%M %Z") if dt else ""
+    return dt.strftime("%m/%d/%Y %H:%M %Z") if dt else ""
 
 
 def _fmt_login_ts(ts):
-    """Epoch seconds -> 'YYYY-MM-DD HH:MM ZZZ' in the device zone; None -> 'never'."""
+    """Epoch seconds -> 'MM/DD/YYYY HH:MM ZZZ' in the device zone; None -> 'never'."""
     if not ts:
         return "never"
-    return datetime.fromtimestamp(ts, tz=_device_tz()).strftime("%Y-%m-%d %H:%M %Z")
+    return datetime.fromtimestamp(ts, tz=_device_tz()).strftime("%m/%d/%Y %H:%M %Z")
 
 def _hash_reset_token(token):
     import hashlib
