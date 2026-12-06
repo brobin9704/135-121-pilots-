@@ -2669,7 +2669,8 @@ RESULT_SEARCH_JS = """
       cards[i].style.display = hit ? "" : "none";
       if(hit) shown++;
     }
-    if(count) count.textContent = q ? ("Showing " + shown + " of " + cards.length + " places") : (cards.length + " places");
+    var isFbo = list && list.querySelector(".fbo-list");
+    if(count) count.textContent = q ? ("Showing " + shown + " of " + cards.length + " places") : (isFbo ? "" : (cards.length + " places"));
     if(none) none.style.display = shown === 0 ? "" : "none";
   }
   box.addEventListener("input", run);
