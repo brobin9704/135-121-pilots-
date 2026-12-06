@@ -1473,6 +1473,7 @@ nav a.active{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 10
 .friend-pin-face img{width:100%;height:100%;object-fit:cover;display:block;position:relative;z-index:1}
 .friend-pin-initial{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#e2e8f0;font-weight:700;font-size:17px}
 .friend-pin-count{position:absolute;top:-3px;right:-3px;z-index:2;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:#0086E8;color:#fff;border:1.5px solid #fff;font-size:10.5px;font-weight:700;display:flex;align-items:center;justify-content:center;box-sizing:border-box;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+.friend-pin-label{position:absolute;top:43px;left:50%;transform:translateX(-50%);max-width:88px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:rgba(15,23,42,.85);color:#fff;font-size:10.5px;font-weight:600;line-height:1.3;padding:1px 6px;border-radius:999px;pointer-events:none;box-shadow:0 1px 4px rgba(0,0,0,.4)}
 .topbar{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:14px;padding:10px 4px;background:rgba(4,24,46,.72);backdrop-filter:blur(8px);border-bottom:1px solid rgba(140,200,255,.22)}
 .brand-logo{display:inline-flex;align-items:center;flex:0 0 auto;flex-direction:column;text-decoration:none}
 .brand-tag{font-family:'Poppins','Manrope',system-ui,sans-serif;font-style:italic;font-weight:400;font-size:8px;color:#ffffff;white-space:nowrap;margin-top:0;line-height:1.1;text-decoration:none}
@@ -1969,8 +1970,16 @@ LOCMAP_JS = """
     var face='<span class="friend-pin-initial">'+initial+'</span>';
     if(f&&f.photo)face+='<img src="'+escHtml(f.photo)+'" alt="" onerror="this.remove()">';
     var badge=(g.friends&&g.friends.length>1)?'<span class="friend-pin-count">'+g.friends.length+'</span>':'';
-    var html='<div class="friend-pin2"><div class="friend-pin-face">'+face+'</div>'+badge+'</div>';
-    return L.divIcon({className:'friend-pin-wrap',html:html,iconSize:[40,40],iconAnchor:[20,20]});
+    var html='<div class="friend-pin2"><div class="friend-pin-face">'+face+'</div>'+badge+friendLabel(g)+'</div>';
+    return L.divIcon({className:'friend-pin-wrap',html:html,iconSize:[40,60],iconAnchor:[20,20]});
+  }
+  function friendLabel(g){
+    var f=(g.friends&&g.friends.length)?g.friends[0]:null;
+    if(!f||!f.name)return '';
+    var nm=String(f.name).trim().split(/\\s+/)[0]||'';
+    if(!nm)return '';
+    if(g.friends.length>1)nm+=' +'+(g.friends.length-1);
+    return '<span class="friend-pin-label">'+escHtml(nm)+'</span>';
   }
   function friendLines(g){
     return g.names.map(function(n){
@@ -1990,7 +1999,7 @@ LOCMAP_JS = """
       d.className='friend-pin-wrap';
       d.style.position='absolute';
       d.style.cursor='pointer';
-      d.innerHTML='<div class="friend-pin2"><div class="friend-pin-face">'+face+'</div>'+badge+'</div>';
+      d.innerHTML='<div class="friend-pin2"><div class="friend-pin-face">'+face+'</div>'+badge+friendLabel(g)+'</div>';
       d.addEventListener('click',function(){
         if(!gInfo)gInfo=new google.maps.InfoWindow();
         gInfo.setContent(friendLines(g));
