@@ -2389,7 +2389,7 @@ def page(title, user, body, flash=None, error=None, chat=False):
         avatar = _topbar_avatar(user)
         logout_btn = f'<a href="{url_for("logout")}" class="logout_link topbar-logout">Log out</a>'
         chrome = (f'<div class="topbar">'
-                  f'<a href="{url_for("index")}" class="brand-logo"><img class="logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="logo-light-img" src="/static/logo-words-light.webp?v=3" alt="BtwnFlghts"><span class="brand-tag">&ldquo;Life Happens Between Flights.&rdquo;</span></a>'
+                  f'<a href="{url_for("index")}" class="brand-logo"><img class="logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="logo-light-img" src="/static/logo-words-light.webp?v=4" alt="BtwnFlghts"><span class="brand-tag">&ldquo;Life Happens Between Flights.&rdquo;</span></a>'
                   f'<div class="topbar-right">{sound_btn}{theme_btn}<span class="topbar-div"></span>{avatar}{logout_btn}</div>'
                   f'</div>')
         after = (f'{gmaps_bootstrap()}{MINIMAP_JS}'
@@ -3664,7 +3664,7 @@ def login_page(error=None):
       .atc_hint{{position:fixed;bottom:14px;left:0;right:0;z-index:5;text-align:center;color:#cbd5e1;
         font-size:13px;opacity:.85;pointer-events:none;text-shadow:0 1px 6px #000;display:none}}
       </style></head><body><div class="bg"></div><div class="scrim"></div>
-      <div class="card"><img class="login-logo logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="login-logo logo-light-img" src="/static/logo-words-light.webp?v=3" alt="BtwnFlghts">
+      <div class="card"><img class="login-logo logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="login-logo logo-light-img" src="/static/logo-words-light.webp?v=4" alt="BtwnFlghts">
       <p class="tagline">&ldquo;Life Happens Between Flights.&rdquo;</p><p class="tag">BtwnFlghts is where pilots share real layover intel. Check in at your overnight, leave your honest opinion of the hotels and restaurants nearby, and read what other pilots thought before you book, eat, or sleep.</p>
       {err}<form method="post" id="login_form">
       <label>Email or username</label><input type="text" name="email" required autocomplete="username">
