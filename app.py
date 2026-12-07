@@ -4006,7 +4006,7 @@ def admin():
                 f'Remove photo</button></form>')
 
     rows = "".join(
-        f"<li>{_avatar_html(u['id'], 28)}{esc(u['name'])} — {esc(u['email'])} "
+        f"<li>{_avatar_html(u['id'], 28)}<a href=\"{url_for('admin_user_profile', user_id=u['id'])}\">{esc(u['name'])}</a> — {esc(u['email'])} "
         f"({esc(u['role'] or 'pilot').title()} · {esc(u['airline'])} · {esc(u['base'])} · {esc(u['aircraft'])}) "
         f"<span class='muted'>joined {esc(_fmt_stamp(u['created_at']))}</span>"
         f"{_remove_photo_form(u['id']) if u['has_photo'] else ''}</li>"
@@ -4085,6 +4085,71 @@ def admin_remove_photo(user_id):
     db.execute("UPDATE users SET profile_photo=NULL, photo_ver=photo_ver+1 WHERE id=?", (user_id,))
     db.commit()
     return redirect(url_for("admin"))
+
+@app.route("/admin/user/<int:user_id>")
+@login_required
+def admin_user_profile(user_id):
+    """Owner-only: view any user's full profile, read-only."""
+    user = current_user()
+    if not _is_admin(user):
+        return page("Admin", user, '<div class="card"><p class="muted">Not available.</p></div>')
+    db = get_db()
+    u = db.execute(
+        "SELECT id, name, email, username, role, position, airline, base, aircraft, "
+        "created_at, email_verified, profile_photo IS NOT NULL AS has_photo "
+        "FROM users WHERE id=?", (user_id,)).fetchone()
+    if not u:
+        return page("Admin", user, '<div class="card"><p class="muted">User not found.</p></div>')
+    uid = u["id"]
+    n_checkins = db.execute("SELECT count(*) AS n FROM checkins WHERE user_id=?", (uid,)).fetchone()["n"]
+    n_reviews = db.execute("SELECT count(*) AS n FROM reviews WHERE user_id=?", (uid,)).fetchone()["n"]
+    n_friends = db.execute("SELECT count(*) AS n FROM friends WHERE user_id=?", (uid,)).fetchone()["n"]
+    n_logins = db.execute("SELECT count(*) AS n FROM login_events WHERE user_id=?", (uid,)).fetchone()["n"]
+    last_login = db.execute(
+        "SELECT max(logged_in_at) AS m FROM login_events WHERE user_id=?", (uid,)).fetchone()["m"]
+    current = None
+    for c in db.execute("SELECT * FROM checkins WHERE user_id=? ORDER BY id DESC", (uid,)).fetchall():
+        if is_current(c):
+            current = c
+            break
+    if current:
+        cur_text = f"Checked in at {current['airport_code']} · {current['city']}"
+        if current["state"]:
+            cur_text += f", {current['state']}"
+    else:
+        cur_text = "Not checked in"
+
+    def _row(label, value):
+        if value is None or str(value).strip() == "":
+            value = "—"
+        return (f'<p style="margin:6px 0"><span class="muted">{esc(label)}:</span> '
+                f'<strong>{esc(str(value))}</strong></p>')
+
+    remove_form = ""
+    if u["has_photo"]:
+        remove_form = (f'<form method="post" action="{url_for("admin_remove_photo", user_id=uid)}" '
+                       f'style="margin-top:10px">'
+                       f'<button type="submit" style="background:#7f1d1d;width:auto;padding:6px 12px" '
+                       f'onclick="return confirm(\'Remove this profile photo?\')">Remove photo</button></form>')
+    body = (f'<p><a href="{url_for("admin")}">← Back to admin</a></p>'
+            f'<div class="card"><h2>{esc(u["name"])}</h2>'
+            f'<p>{_avatar_html(uid, 72)}</p>'
+            + _row("Email", u["email"])
+            + _row("Username", ("@" + u["username"]) if u["username"] else None)
+            + _row("Role", (u["role"] or "pilot").title())
+            + _row("Position", u["position"])
+            + _row("Airline", u["airline"])
+            + _row("Base", u["base"])
+            + _row("Aircraft", u["aircraft"])
+            + _row("Joined", _fmt_stamp(u["created_at"]))
+            + _row("Email verified", "Yes" if u["email_verified"] else "No")
+            + _row("Status", cur_text)
+            + _row("Activity", f"{n_checkins} check-ins · {n_reviews} reviews · "
+                                f"{n_friends} friends · {n_logins} logins")
+            + _row("Last login", _fmt_login_ts(last_login) if last_login else "Never")
+            + remove_form
+            + '</div>')
+    return page("User profile", user, body)
 
 def _role_options(selected):
     return "".join(
