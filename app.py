@@ -1517,6 +1517,18 @@ html.light .brand-tag{color:#0086E8}
 .topnav a{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);border-color:transparent;border-radius:999px;padding:12px 20px;color:#fff;text-decoration:none;font-weight:700;font-size:15px}
 .topnav a.on{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff;border-color:transparent}
 .topbar-right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.menu-btn{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff;border:none;font-weight:700;font-size:14px;border-radius:999px;padding:10px 16px;cursor:pointer;min-height:44px;font-family:inherit;white-space:nowrap;flex:0 0 auto}
+.menu-panel{background:rgba(8,42,78,.92);border:1px solid rgba(140,200,255,.28);border-radius:18px;padding:14px;margin:10px 0 4px;box-shadow:0 18px 40px rgba(0,0,0,.35)}
+.menu-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.menu-tile{position:relative;background:rgba(79,195,255,.10);border:1px solid rgba(140,200,255,.22);border-radius:14px;padding:12px 4px;text-align:center;text-decoration:none;color:#f2f8ff;font-weight:700;font-size:12.5px;display:block;box-sizing:border-box}
+.menu-tile .mi{font-size:21px;display:block;margin-bottom:3px}
+.menu-tile.on{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff;border-color:transparent}
+.menu-badge{position:absolute;top:6px;right:8px;min-width:17px;height:17px;line-height:17px;border-radius:999px;background:#e5484d;color:#fff;font-size:10.5px;font-weight:700;padding:0 4px;box-sizing:border-box}
+.menu-foot{text-align:center;color:#7d94b0;font-size:11.5px;margin-top:11px}
+.menu-foot a{color:#7d94b0}
+html.light .menu-panel{background:#fff;border-color:#e2e8f0}
+html.light .menu-tile{background:#f1f5f9;border-color:#e2e8f0;color:#0c2531}
+html.light .menu-tile.on{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff}
 .icon-btn{background:none;border:none;font-size:18px;cursor:pointer;padding:8px;line-height:1;color:#f2f8ff;min-height:44px;min-width:44px;box-sizing:border-box}
 .topbar-div{width:1px;height:28px;background:rgba(140,200,255,.22);margin:0 4px}
 .avatar-link{display:inline-flex;align-items:center;flex:0 0 auto;border-radius:50%;line-height:0}
@@ -1762,7 +1774,7 @@ html.hide-resultsmap .resultsmap{display:none}
 .home-stack{display:flex;flex-direction:column;gap:20px;min-width:0}
 .home-stack .card{margin:0}
 @media(max-width:1020px){.home-grid{grid-template-columns:1fr 1fr}.home-stack{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}.qa-grid{grid-template-columns:repeat(2,1fr)}}
-@media(max-width:680px){.hero{padding:20px 16px}.hero h1{font-size:24px}.brand-logo img{height:32px}.topbar-logout{padding:6px 7px;font-size:12px;margin-left:0}.avatar-link img,.avatar-link .avatar-initial{width:32px;height:32px;font-size:15px}.hero-avatar img{max-width:64px;max-height:64px}.topbar{gap:6px;padding:10px 2px}.topbar-right{gap:2px}.topbar-div{display:none}.icon-btn{min-width:36px;padding:6px}.topnav a{padding:9px 6px;font-size:11px;white-space:nowrap;min-height:36px}.loc-actions{flex-direction:column}#locmap{height:240px!important}.rc-photo{flex:0 0 80px;width:80px;height:80px}.rc-top{gap:10px}}
+@media(max-width:680px){.hero{padding:20px 16px}.hero h1{font-size:24px}.brand-logo img{height:32px}.menu-btn{padding:8px 12px;font-size:13px;min-height:40px}.topbar-logout{padding:6px 7px;font-size:12px;margin-left:0}.avatar-link img,.avatar-link .avatar-initial{width:32px;height:32px;font-size:15px}.hero-avatar img{max-width:64px;max-height:64px}.topbar{gap:6px;padding:10px 2px}.topbar-right{gap:2px}.topbar-div{display:none}.icon-btn{min-width:36px;padding:6px}.topnav a{padding:9px 6px;font-size:11px;white-space:nowrap;min-height:36px}.loc-actions{flex-direction:column}#locmap{height:240px!important}.rc-photo{flex:0 0 80px;width:80px;height:80px}.rc-top{gap:10px}}
 .loc-card{background:rgba(8,42,78,.82);border:1px solid rgba(140,200,255,.22)}
 .loc-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .loc-head>*{min-width:0}
@@ -2419,6 +2431,72 @@ def gmaps_bootstrap():
             "};</script>")
 
 
+MENU_JS = """
+<script>
+(function(){
+  var btn = document.getElementById('menu_btn');
+  var panel = document.getElementById('menu_panel');
+  if(!btn || !panel) return;
+  btn.addEventListener('click', function(e){
+    e.stopPropagation();
+    var open = panel.hidden;
+    panel.hidden = !open;
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+  document.addEventListener('click', function(e){
+    if(!panel.hidden && !panel.contains(e.target)){ panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); }
+  });
+})();
+</script>
+"""
+
+
+def _menu_html(user, title):
+    """The global Menu panel (Bobby's design, 2026-12-10): every main page
+    one tap from any page. Tiles carry the same counts as elsewhere —
+    pending friend requests on Friends, unread on Messages — and the
+    current page's tile is lit. FBOs live on Home, so that tile anchors
+    to the Home FBO card."""
+    try:
+        db = get_db()
+        unread = db.execute(
+            "SELECT COUNT(*) AS n FROM messages WHERE recipient_id = ? AND is_read = 0",
+            (user["id"],)).fetchone()["n"]
+    except Exception:
+        unread = 0
+    try:
+        db = get_db()
+        pending = db.execute(
+            "SELECT COUNT(*) AS n FROM friend_requests WHERE to_user_id = ?",
+            (user["id"],)).fetchone()["n"]
+    except Exception:
+        pending = 0
+    items = [
+        ("home", "🏠", "Home", url_for("index"), 0),
+        ("checkin", "📍", "Check-In", url_for("board"), 0),
+        ("hotels", "🛏", "Hotels", url_for("hotels"), 0),
+        ("restaurants", "🍽", "Restaurants", url_for("restaurants"), 0),
+        ("attractions", "🎡", "Attractions", url_for("attractions"), 0),
+        ("fbos", "⛽", "FBOs", url_for("index") + "#fbo-area", 0),
+        ("friends", "👥", "Friends", url_for("friends"), pending),
+        ("messages", "💬", "Messages", url_for("messages"), unread),
+        ("profile", "👤", "My Profile", url_for("profile"), 0),
+    ]
+    active = {"Home": "home", "Check-In": "checkin", "Hotels": "hotels",
+              "Restaurants": "restaurants", "Attractions": "attractions",
+              "Friends": "friends", "Messages": "messages",
+              "My Profile": "profile"}.get(title, "")
+    tiles = "".join(
+        f'<a class="menu-tile{" on" if key == active else ""}" href="{href}">'
+        f'<span class="mi">{icon}</span>{label}'
+        + (f'<span class="menu-badge">{badge}</span>' if badge else "")
+        + '</a>'
+        for key, icon, label, href, badge in items)
+    return (f'<div id="menu_panel" class="menu-panel" hidden><div class="menu-grid">{tiles}</div>'
+            '<div class="menu-foot"><a href="/how-it-works">How BtwnFlghts works</a> · '
+            '<a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></div></div>')
+
+
 def page(title, user, body, flash=None, error=None, chat=False):
     msg = f'<div class="flash">{flash}</div>' if flash else ""
     err = f'<div class="error">{error}</div>' if error else ""
@@ -2431,12 +2509,17 @@ def page(title, user, body, flash=None, error=None, chat=False):
         theme_btn = ('<button id="theme_toggle" class="icon-btn" onclick="pccToggleTheme(this)" title="Switch light / dark">☀️</button>')
         avatar = _topbar_avatar(user)
         logout_btn = f'<a href="{url_for("logout")}" class="logout_link topbar-logout">Log out</a>'
+        menu_btn = ('<button type="button" id="menu_btn" class="menu-btn" '
+                    'aria-haspopup="true" aria-expanded="false">☰ Menu</button>')
         chrome = (f'<div class="topbar">'
                   f'<a href="{url_for("index")}" class="brand-logo"><img class="logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="logo-light-img" src="/static/logo-words-light.webp?v=4" alt="BtwnFlghts"><span class="brand-tag">&ldquo;Life Happens Between Flights.&rdquo;</span></a>'
+                  f'{menu_btn}'
                   f'<div class="topbar-right">{sound_btn}{theme_btn}<span class="topbar-div"></span>{avatar}{logout_btn}</div>'
-                  f'</div>')
+                  f'</div>'
+                  f'{_menu_html(user, title)}')
         after = (f'{gmaps_bootstrap()}{MINIMAP_JS}'
                  '<script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/sw.js");}</script>'
+                 f'{MENU_JS}'
                  f'{SOUND_JS}'
                  f'{RESULT_SEARCH_JS}'
                  f'{THEME_JS}'
@@ -3528,169 +3611,6 @@ def resend_verification():
                 <p><a href="/login">Back to log in</a></p></div>""")
 
 
-ATC_AUDIO_JS = """
-(function(){
-  var KEY='atc_audio';
-  var enabled=false;
-  try{ enabled=(localStorage.getItem(KEY)||'on')==='on'; }catch(_){ enabled=true; }
-  var HAS_TTS=('speechSynthesis' in window);
-  var btn=document.getElementById('atc_toggle');
-  var hint=document.getElementById('atc_hint');
-  function paint(){ if(btn) btn.textContent=enabled?'\\uD83D\\uDCFB ATC on':'\\uD83D\\uDCFB ATC off'; }
-  function showHint(s){ if(hint) hint.style.display=s?'block':'none'; }
-  if(btn) btn.addEventListener('click',function(e){
-    e.stopPropagation();
-    enabled=!enabled;
-    try{ localStorage.setItem(KEY,enabled?'on':'off'); }catch(_){}
-    paint();
-    if(enabled){ boot(); } else { stop(); showHint(false); }
-  });
-  paint();
-
-  var PHRASES=[
-    "American twelve thirty four, D F W tower, runway one seven center, cleared for takeoff.",
-    "Cleared for takeoff, runway one seven center, American twelve thirty four.",
-    "Delta four fifty six, contact departure, one two four point three.",
-    "One two four point three, Delta four fifty six.",
-    "Southwest seven eighty nine, taxi to runway two six via alpha, hold short of bravo.",
-    "Taxi to two six via alpha, hold short of bravo, Southwest seven eighty nine.",
-    "United two twenty, D F W approach, descend and maintain three thousand.",
-    "Down to three thousand, United two twenty.",
-    "FedEx nine oh four heavy, turn left heading two seven zero, cleared I L S runway one eight left.",
-    "Left two seven zero, cleared I L S one eight left, FedEx nine oh four heavy.",
-    "American sixty seven, wind two four zero at one two, runway one seven right, cleared to land.",
-    "Cleared to land, one seven right, American sixty seven.",
-    "JetBlue eleven twelve, traffic, Boeing seven thirty seven, two o'clock, five miles, same altitude.",
-    "Looking for traffic, JetBlue eleven twelve.",
-    "Alaska three forty one, climb and maintain flight level two three zero.",
-    "Up to two three zero, Alaska three forty one.",
-    "Spirit nine fifteen, D F W ground, runway one seven left at kilo, line up and wait.",
-    "Line up and wait, one seven left at kilo, Spirit nine fifteen.",
-    "Endeavor fifty five twenty three, contact tower one two six point five five.",
-    "One two six point five five, Endeavor fifty five twenty three.",
-    "Delta one ninety eight, reduce speed to one eight zero knots.",
-    "One eight zero knots, Delta one ninety eight.",
-    "American fourteen oh five, taxi to the gate via mike, monitor ground point niner.",
-    "To the gate via mike, American fourteen oh five.",
-    "Southwest thirty two, wind calm, runway two six, cleared for takeoff.",
-    "Cleared for takeoff, two six, Southwest thirty two."
-  ];
-
-  var AC=null, started=false, timer=null, speaking=false, voice=null;
-
-  function pickVoice(){
-    try{
-      // iOS ships novelty voices (Zarvox, Albert, Bells…) that sound slow
-      // and robotic; a random pick landed on them. Exclude the novelty set
-      // and prefer a natural voice.
-      var BAD=['albert','bad news','bahh','bells','boing','bubbles','cellos','deranged','fred','good news','hysterical','jester','organ','pipe organ','princess','superstar','trinoids','whisper','zarvox','grandma','grandpa','rocko','shelley','flo','eddy','reed','sandy','junior','ralph','bruce','agnes','vicki','victoria','princess'];
-      var GOOD=['samantha','serena','karen','moira','tessa','fiona','allison','ava','nicky','zira','aria','jenny','kate','susan','google us english'];
-      var vs=speechSynthesis.getVoices().filter(function(v){return v.lang&&v.lang.toLowerCase().indexOf('en')===0;});
-      if(!vs.length) return;
-      var ok=vs.filter(function(v){ var n=(v.name||'').toLowerCase(); return !BAD.some(function(b){return n.indexOf(b)>=0;}); });
-      var pool=ok.length?ok:vs;
-      var pref=pool.filter(function(v){ var n=(v.name||'').toLowerCase(); return GOOD.some(function(g){return n.indexOf(g)>=0;}); });
-      if(pref.length) voice=pref[Math.floor(Math.random()*pref.length)];
-      else{
-        var dflt=pool.filter(function(v){return v.default;});
-        voice=dflt.length?dflt[0]:pool[0];
-      }
-    }catch(_){}
-  }
-  if(HAS_TTS){ pickVoice(); speechSynthesis.onvoiceschanged=pickVoice; }
-
-  function noiseBuffer(dur){
-    var b=AC.createBuffer(1,Math.max(1,Math.floor(AC.sampleRate*dur)),AC.sampleRate);
-    var d=b.getChannelData(0);
-    for(var i=0;i<d.length;i++) d[i]=Math.random()*2-1;
-    return b;
-  }
-  function squelch(){
-    if(!AC) return;
-    try{
-      var src=AC.createBufferSource(); src.buffer=noiseBuffer(0.12);
-      var f=AC.createBiquadFilter(); f.type='bandpass'; f.frequency.value=2400; f.Q.value=1.2;
-      var g=AC.createGain(); g.gain.value=0.22;
-      src.connect(f); f.connect(g); g.connect(AC.destination); src.start();
-    }catch(_){}
-  }
-  function staticBed(dur){
-    if(!AC) return;
-    try{
-      var src=AC.createBufferSource(); src.buffer=noiseBuffer(dur); src.loop=true;
-      var f=AC.createBiquadFilter(); f.type='bandpass'; f.frequency.value=1800; f.Q.value=0.6;
-      var g=AC.createGain(); g.gain.value=0.014;
-      src.connect(f); f.connect(g); g.connect(AC.destination);
-      src.start(); src.stop(AC.currentTime+dur);
-    }catch(_){}
-  }
-
-  function say(text){
-    return new Promise(function(res){
-      var done=false;
-      function fin(){ if(!done){ done=true; res(); } }
-      if(!HAS_TTS){ fin(); return; }
-      try{
-        if(speechSynthesis.speaking||speechSynthesis.pending){ speechSynthesis.cancel(); }
-        var u=new SpeechSynthesisUtterance(text);
-        if(voice) u.voice=voice;
-        u.rate=1.22+Math.random()*0.08;
-        u.pitch=1.0;
-        u.volume=0.85;
-        u.onend=fin; u.onerror=fin;
-        setTimeout(fin,15000);
-        speaking=true;
-        squelch();
-        staticBed(Math.min(20,2+text.length*0.09));
-        speechSynthesis.speak(u);
-      }catch(_){ fin(); }
-    });
-  }
-
-  function loop(){
-    timer=null;
-    if(!enabled||!started||document.hidden){ return; }
-    var text=PHRASES[Math.floor(Math.random()*PHRASES.length)];
-    say(text).then(function(){
-      speaking=false;
-      if(!enabled||!started) return;
-      timer=setTimeout(loop,2000);
-    });
-  }
-
-  function boot(){
-    if(!HAS_TTS||!enabled){ showHint(false); return; }
-    if(!AC){
-      try{ AC=new (window.AudioContext||window.webkitAudioContext)(); }catch(_){ AC=null; }
-    }
-    if(AC&&AC.state==='suspended'){ AC.resume().catch(function(){}); }
-    showHint(false);
-    if(!started){ started=true; }
-    if(!speaking&&!timer){ loop(); }
-  }
-  function stop(){
-    if(timer){ clearTimeout(timer); timer=null; }
-    try{ if(HAS_TTS) speechSynthesis.cancel(); }catch(_){}
-    speaking=false;
-  }
-  document.addEventListener('visibilitychange',function(){
-    if(document.hidden){ stop(); }
-    else { if(AC&&AC.state==='suspended'){ AC.resume().catch(function(){}); } if(enabled&&started&&!speaking&&!timer){ loop(); } }
-  });
-  function arm(e){
-    if(e&&e.target&&e.target.closest&&e.target.closest('#atc_toggle')) return;
-    document.removeEventListener('pointerdown',arm);
-    document.removeEventListener('keydown',arm);
-    if(enabled) boot(); else showHint(false);
-  }
-  document.addEventListener('pointerdown',arm);
-  document.addEventListener('keydown',arm);
-  if(enabled&&HAS_TTS){ showHint(true); } else { showHint(false); }
-})();
-
-"""
-
-ATC_AUDIO_HTML = """<button type="button" id="atc_toggle" class="atc_toggle">📻 ATC on</button><div id="atc_hint" class="atc_hint">Tap anywhere for ATC radio audio</div>"""
 
 def login_page(error=None):
     """Full-bleed photo login page. Standalone document, not wrapped in page()."""
@@ -3729,11 +3649,6 @@ def login_page(error=None):
       .reg a{{color:#7dd3fc}}
       .error{{background:#7f1d1d;border:1px solid #ef4444;padding:10px;border-radius:10px;margin:0 0 14px}}
       .notice{{background:#14532d;border:1px solid #22c55e;padding:10px;border-radius:10px;margin:0 0 14px}}
-      .atc_toggle{{position:fixed;top:12px;right:12px;z-index:5;width:auto;background:rgba(13,20,38,.7);
-        border:1px solid rgba(148,163,184,.35);color:#bae6fd;border-radius:999px;padding:8px 14px;
-        font-size:13px;font-weight:600;cursor:pointer}}
-      .atc_hint{{position:fixed;bottom:14px;left:0;right:0;z-index:5;text-align:center;color:#cbd5e1;
-        font-size:13px;opacity:.85;pointer-events:none;text-shadow:0 1px 6px #000;display:none}}
       </style></head><body><div class="bg"></div><div class="scrim"></div>
       <div class="card"><img class="login-logo logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="login-logo logo-light-img" src="/static/logo-words-light.webp?v=4" alt="BtwnFlghts">
       <p class="tagline">&ldquo;Life Happens Between Flights.&rdquo;</p><p class="tag">BtwnFlghts is where pilots share real layover intel. Check in at your overnight, leave your honest opinion of the hotels and restaurants nearby, and read what other pilots thought before you book, eat, or sleep.</p>
@@ -3746,7 +3661,6 @@ def login_page(error=None):
       <p class="reg">No account yet? <a href="/register">Register</a></p>
       <p class="copy">© 2026 BtwnFlghts</p>
       <p class="footlinks"><a href="/how-it-works">How BtwnFlghts works</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p></div>
-      {ATC_AUDIO_HTML}<script>{ATC_AUDIO_JS}</script>
       <script>var _lf=document.getElementById('login_form');var _lb=document.getElementById('login_btn');_lf.addEventListener('keydown',function(e){{if(e.key==='Enter'){{e.preventDefault();}}}});_lb.addEventListener('click',function(){{if(_lf.checkValidity()){{_lb.disabled=true;_lf.submit();}}else{{_lf.reportValidity();}}}});var _pw=document.getElementById('pw');var _pt=document.getElementById('pw_toggle');_pt.addEventListener('click',function(){{var show=_pw.type==='password';_pw.type=show?'text':'password';_pt.textContent=show?'Hide':'Show';}});</script>
       </body></html>""")
 
@@ -4793,7 +4707,7 @@ def fbo_area_html(db, user, checkin):
                 centre = (_lat, _lon, f"{_name}, {_city}")
             error = None
             save_search_cache(user["id"], "fbo", checkin, radius, centre, results)
-    html = f'<div class="card mini"><h2>FBOs in the area</h2>'
+    html = f'<div class="card mini" id="fbo-area"><h2>FBOs in the area</h2>'
     if results is None:
         html += '<p class="muted">Could not resolve the check-in location.</p>'
     else:
