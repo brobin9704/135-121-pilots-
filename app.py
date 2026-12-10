@@ -1452,7 +1452,8 @@ def places_at_checkin(checkin, radius_miles, kind, tail_timeout=30):
 
 # ---------------------------------------------------------------- rendering
 CSS = """
-html{-webkit-text-size-adjust:100%;overflow-x:hidden;overflow-x:clip}
+html{-webkit-text-size-adjust:100%;overflow-x:hidden;overflow-x:clip;background:#04182e}
+html.light{background:#e9f2ee}
 body{font-family:'Manrope',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:linear-gradient(168deg,#04182e 0%,#063a6b 46%,#0086E8 125%);background-attachment:fixed;color:#f2f8ff;overflow-x:hidden;-webkit-tap-highlight-color:transparent}
 h1,h2,h3{font-family:'Poppins','Manrope',system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 img{max-width:100%;height:auto}
