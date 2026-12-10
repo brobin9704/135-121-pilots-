@@ -4216,10 +4216,7 @@ def profile_form(user):
     photo_card = (f'<div class="card"><h2>Profile photo</h2>'
                   f'<p>{_avatar_html(user["id"], 72)}</p>'
                   f'<form method="post" enctype="multipart/form-data"><input type="hidden" name="form" value="photo">'
-                  f'<label>Take a photo</label><input type="file" name="photo" accept="image/*" capture="user" onchange="this.form.submit()">'
-                  f'</form>'
-                  f'<form method="post" enctype="multipart/form-data"><input type="hidden" name="form" value="photo">'
-                  f'<label>Or choose from your gallery</label><input type="file" name="photo" accept="image/*" onchange="this.form.submit()">'
+                  f'<label>Choose a photo</label><input type="file" name="photo" accept="image/*" onchange="this.form.submit()">'
                   f'</form>{remove_form}</div>')
     return photo_card + f"""<div class="card"><h2>My Profile</h2>
     <form method="post"><label>Name</label><input name="name" value="{esc(user['name'])}" required>
@@ -5510,10 +5507,12 @@ def at_location_section(kind, user):
     if _ci:
         _code = (_ci["airport_code"] or "").strip().upper()
         if _code:
-            airport_block = (f'<form method="post" style="margin:0"><input type="hidden" name="airport" value="1">'
+            airport_block = (f'<form method="post" style="margin:0" onsubmit="var b=this.querySelector(\'button\');b.disabled=true;b.textContent=\'Searching…\';var m=document.getElementById(\'airport_msg_{kind}\');if(m)m.textContent=\'Searching near {_code} — this can take a few seconds.\';">'
+                             f'<input type="hidden" name="airport" value="1">'
                              f'<p><button type="submit">Search {kind}s near airport &middot; {esc(_code)}</button> '
                              f'<span class="muted">Searches around the airport you are checked in at &mdash; '
-                             f'{esc(_code)}, {esc(_ci["city"] or "")}.</span></p></form>')
+                             f'{esc(_code)}, {esc(_ci["city"] or "")}.</span></p></form>'
+                             f'<p class="muted" id="airport_msg_{kind}" style="margin:2px 0"></p>')
     manual_add = ""
     if kind in ("hotel", "restaurant"):
         manual_add = (f'<p><a href="{url_for("new_review")}?kind={kind}">Add {kind} review</a> '
