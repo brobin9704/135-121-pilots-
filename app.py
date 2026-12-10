@@ -3552,7 +3552,7 @@ ATC_AUDIO_JS = """
       // and robotic; a random pick landed on them. Exclude the novelty set
       // and prefer a natural voice.
       var BAD=['albert','bad news','bahh','bells','boing','bubbles','cellos','deranged','fred','good news','hysterical','jester','organ','pipe organ','princess','superstar','trinoids','whisper','zarvox','grandma','grandpa','rocko','shelley','flo','eddy','reed','sandy','junior','ralph','bruce','agnes','vicki','victoria','princess'];
-      var GOOD=['alex','samantha','daniel','karen','moira','tessa','fiona','google us english','zira','aria','jenny'];
+      var GOOD=['samantha','serena','karen','moira','tessa','fiona','allison','ava','nicky','zira','aria','jenny','kate','susan','google us english'];
       var vs=speechSynthesis.getVoices().filter(function(v){return v.lang&&v.lang.toLowerCase().indexOf('en')===0;});
       if(!vs.length) return;
       var ok=vs.filter(function(v){ var n=(v.name||'').toLowerCase(); return !BAD.some(function(b){return n.indexOf(b)>=0;}); });
@@ -3602,9 +3602,9 @@ ATC_AUDIO_JS = """
         if(speechSynthesis.speaking||speechSynthesis.pending){ speechSynthesis.cancel(); }
         var u=new SpeechSynthesisUtterance(text);
         if(voice) u.voice=voice;
-        u.rate=1.08+Math.random()*0.08;
+        u.rate=0.95+Math.random()*0.05;
         u.pitch=1.0;
-        u.volume=0.9;
+        u.volume=0.55;
         u.onend=fin; u.onerror=fin;
         setTimeout(fin,15000);
         speaking=true;
