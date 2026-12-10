@@ -5521,7 +5521,7 @@ def at_location_section(kind, user):
     if _ci:
         _code = (_ci["airport_code"] or "").strip().upper()
         if _code:
-            airport_block = (f'<form method="post" style="margin:0" onsubmit="var b=this.querySelector(\'button\');b.disabled=true;b.textContent=\'Searching…\';var m=document.getElementById(\'airport_msg_{kind}\');if(m)m.textContent=\'Searching near {_code} — this can take a few seconds.\';">'
+            airport_block = (f'<form method="post" style="margin:0" onsubmit="event.preventDefault();var f=this;var b=f.querySelector(\'button\');if(b.disabled)return false;b.disabled=true;b.textContent=\'Searching…\';var m=document.getElementById(\'airport_msg_{kind}\');if(m)m.textContent=\'Searching near {_code} — this can take a few seconds.\';setTimeout(function(){{f.submit();}},80);return false;">'
                              f'<input type="hidden" name="airport" value="1">'
                              f'<p><button type="submit">Search {kind}s near airport &middot; {esc(_code)}</button> '
                              f'<span class="muted">Searches around the airport you are checked in at &mdash; '
