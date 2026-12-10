@@ -5422,7 +5422,7 @@ def _gps_cache_lookup(user_id, kind, lat, lon, radius):
     try:
         if int(row["radius"]) != radius:
             return None
-        clat, clon = json.loads(row["centre"])
+        clat, clon = json.loads(row["centre"])[:2]
     except (TypeError, ValueError):
         return None
     if round(float(clat), 4) == round(lat, 4) and round(float(clon), 4) == round(lon, 4):
