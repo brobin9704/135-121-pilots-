@@ -1100,11 +1100,11 @@ _YELP_MAX_PAGES = 20  # 20 x 50 = 1000 businesses, Yelp's own max; bounds API ca
 
 def _yelp_page(key, params):
     """One Yelp Fusion business-search page; None on any failure.
-    Request starts are spaced >=0.4s apart (see _YELP_LOCK): Yelp 429s
+    Request starts are spaced >=0.25s apart (see _YELP_LOCK): Yelp 429s
     bursts, so the split search's parallel pages must not all fire at
     once."""
     with _YELP_LOCK:
-        wait = 0.4 - (time.time() - _YELP_LAST_CALL[0])
+        wait = 0.25 - (time.time() - _YELP_LAST_CALL[0])
         if wait > 0:
             time.sleep(wait)
         _YELP_LAST_CALL[0] = time.time()
@@ -1204,7 +1204,7 @@ def yelp_search(lat, lon, radius_miles, kind):
     pages got 429 and the highest wide-query offsets got 400), so a
     search makes at most 15 Yelp calls (wide distance page 0 + wide
     best_match page 0 + centre page 0 + 6 ring sub-queries x 2 pages)
-    and _yelp_page spaces them >=0.4s apart. The ring sub-queries take two pages because a far place can
+    and _yelp_page spaces them >=0.25s apart. The ring sub-queries take two pages because a far place can
     sit past the nearest 50 of its ring centre (live: MOD Tanasbourne
     is past 50 in its ring's page 0, Chick-fil-A past 60).
     """
@@ -1392,6 +1392,7 @@ def places_at_coords(lat, lon, radius_miles, kind, display=None, city_hint="", t
         except Exception:
             return []
 
+    search_t0 = time.time()
     over_fut = _SEARCH_POOL.submit(_overpass_results)
     nom_fut = _SEARCH_POOL.submit(nominatim_fallback, lat, lon, radius_miles, kind, city_hint)
     yelp_fut = _SEARCH_POOL.submit(yelp_search, lat, lon, radius_miles, kind)
@@ -1405,12 +1406,16 @@ def places_at_coords(lat, lon, radius_miles, kind, display=None, city_hint="", t
             return []
 
     def _grace(fut):
-        # Yelp is the only source with photos and ratings, and its work
-        # grows with the radius (sub-area tiling). Bobby's call 2026-12-10:
-        # a 7s grace (10s felt slow; 4s cut Yelp off entirely — it needs
-        # 9-11s at 10 miles — so no card got a photo). Fresh searches land
-        # in ~9s with photos on most cards.
-        return 7 if fut is yelp_fut else 3
+        # Yelp is the only source with photos and ratings, but also the
+        # slowest (9-11s at 10 miles: ~15 calls spaced so Yelp doesn't
+        # throttle them). A grace counted from the first source landing
+        # kept cutting it off (the first source lands fast, so Yelp lost
+        # the race and no card got a photo). Yelp's deadline is absolute
+        # instead — until ~10.5s from the search start (Bobby's middle
+        # choice, 2026-12-10); the others get a flat 3s.
+        if fut is yelp_fut:
+            return max(4.0, 10.5 - (time.time() - search_t0))
+        return 3
 
     try:
         concurrent.futures.wait(futs, timeout=6,
@@ -5478,9 +5483,15 @@ def _gps_cache_lookup(user_id, kind, lat, lon, radius):
         return None
     if round(float(clat), 4) == round(lat, 4) and round(float(clon), 4) == round(lon, 4):
         try:
-            return json.loads(row["results"] or "[]")
+            results = json.loads(row["results"] or "[]")
         except (TypeError, ValueError):
             return None
+        # A cached hotel/restaurant result with no photos at all means
+        # Yelp missed its window when it was saved — don't keep serving
+        # the stripped cards; fall through to a fresh search.
+        if kind in ("hotel", "restaurant") and results and not any(r.get("image") for r in results):
+            return None
+        return results
     return None
 
 def at_location_section(kind, user):
