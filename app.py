@@ -1407,9 +1407,10 @@ def places_at_coords(lat, lon, radius_miles, kind, display=None, city_hint="", t
     def _grace(fut):
         # Yelp is the only source with photos and ratings, and its work
         # grows with the radius (sub-area tiling). Bobby's call 2026-12-10:
-        # a 4s grace (was 10s) — fresh searches land in ~5s; occasionally a
-        # few Yelp places/photos don't make it into the results.
-        return 4 if fut is yelp_fut else 3
+        # a 7s grace (10s felt slow; 4s cut Yelp off entirely — it needs
+        # 9-11s at 10 miles — so no card got a photo). Fresh searches land
+        # in ~9s with photos on most cards.
+        return 7 if fut is yelp_fut else 3
 
     try:
         concurrent.futures.wait(futs, timeout=6,
