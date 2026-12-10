@@ -2477,7 +2477,6 @@ def _menu_html(user, title):
         ("hotels", "🛏", "Hotels", url_for("hotels"), 0),
         ("restaurants", "🍽", "Restaurants", url_for("restaurants"), 0),
         ("attractions", "🎡", "Attractions", url_for("attractions"), 0),
-        ("fbos", "⛽", "FBOs", url_for("index") + "#fbo-area", 0),
         ("friends", "👥", "Friends", url_for("friends"), pending),
         ("messages", "💬", "Messages", url_for("messages"), unread),
         ("profile", "👤", "My Profile", url_for("profile"), 0),
