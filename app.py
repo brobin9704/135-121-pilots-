@@ -3425,9 +3425,14 @@ def _check_email_page(email):
                 f'<p><a href="{url_for("login")}">Back to log in</a></p></div>')
 
 
-@app.route("/verify-email/<token>")
+@app.route("/verify-email/<token>", methods=["GET", "POST"])
 def verify_email(token):
-    """Consume a verification token: mark the account verified and log in."""
+    """Verify an email token. The GET only shows a confirm button — mail
+    scanners and link prefetchers fetch links automatically, and consuming
+    the token on GET burned it before the owner ever tapped (the account
+    got verified by the scanner, and the owner's own tap then showed
+    'Link expired'). Only the button's POST consumes the token — the same
+    pattern as /reset-password/<token>."""
     import secrets, time
     db = get_db()
     db.execute("DELETE FROM email_verifications WHERE expires_at <= ?", (int(time.time()),))
@@ -3439,6 +3444,11 @@ def verify_email(token):
                     '<div class="card"><h2>Link expired</h2>'
                     '<p class="muted">That verification link is invalid or expired. Request a new one.</p>'
                     f'<p><a href="{url_for("resend_verification")}">Resend verification email</a></p></div>')
+    if request.method == "GET":
+        return page("Verify email", None,
+                    '<div class="card"><h2>Verify your email</h2>'
+                    '<p>Tap the button below to finish creating your account.</p>'
+                    '<form method="post"><button type="submit">Verify my email</button></form></div>')
     db.execute("UPDATE users SET email_verified=1 WHERE id=?", (row["user_id"],))
     db.execute("DELETE FROM email_verifications WHERE id=?", (row["id"],))
     db.commit()
