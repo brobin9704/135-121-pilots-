@@ -3636,6 +3636,7 @@ ATC_AUDIO_HTML = """<button type="button" id="atc_toggle" class="atc_toggle">�
 def login_page(error=None):
     """Full-bleed photo login page. Standalone document, not wrapped in page()."""
     err = f'<div class="error">{error}</div>' if error else ""
+    note = '<div class="notice">Your account has been deleted.</div>' if request.args.get("deleted") else ""
     return render_template_string(f"""<!doctype html><html lang="en"><head>
       <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
       {OG_HEAD}
@@ -3668,6 +3669,7 @@ def login_page(error=None):
       .footlinks a{{color:#94a3b8}}
       .reg a{{color:#7dd3fc}}
       .error{{background:#7f1d1d;border:1px solid #ef4444;padding:10px;border-radius:10px;margin:0 0 14px}}
+      .notice{{background:#14532d;border:1px solid #22c55e;padding:10px;border-radius:10px;margin:0 0 14px}}
       .atc_toggle{{position:fixed;top:12px;right:12px;z-index:5;width:auto;background:rgba(13,20,38,.7);
         border:1px solid rgba(148,163,184,.35);color:#bae6fd;border-radius:999px;padding:8px 14px;
         font-size:13px;font-weight:600;cursor:pointer}}
@@ -3676,7 +3678,7 @@ def login_page(error=None):
       </style></head><body><div class="bg"></div><div class="scrim"></div>
       <div class="card"><img class="login-logo logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="login-logo logo-light-img" src="/static/logo-words-light.webp?v=4" alt="BtwnFlghts">
       <p class="tagline">&ldquo;Life Happens Between Flights.&rdquo;</p><p class="tag">BtwnFlghts is where pilots share real layover intel. Check in at your overnight, leave your honest opinion of the hotels and restaurants nearby, and read what other pilots thought before you book, eat, or sleep.</p>
-      {err}<form method="post" id="login_form">
+      {note}{err}<form method="post" id="login_form">
       <label>Email or username</label><input type="text" name="email" required autocomplete="username">
       <label>Password</label><div class="pw_wrap"><input type="password" name="password" id="pw" required autocomplete="current-password"><button type="button" class="pw_toggle" id="pw_toggle">Show</button></div>
       <button type="button" id="login_btn">Log in</button></form>
@@ -3709,6 +3711,31 @@ def logout():
 def profile():
     user = current_user()
     db = get_db()
+    if request.method == "POST" and request.form.get("form") == "delete_account":
+        row = db.execute("SELECT password_hash FROM users WHERE id=?", (user["id"],)).fetchone()
+        if not row or not check_password_hash(row["password_hash"], request.form.get("delete_password", "")):
+            return page("My Profile", user, profile_form(user), error="Password did not match — your account was not deleted.")
+        uid = user["id"]
+        # Delete everything the account owns, children before parents, so no
+        # foreign key is left pointing at the user row.
+        db.execute("DELETE FROM photos WHERE review_id IN (SELECT id FROM reviews WHERE user_id=?)", (uid,))
+        db.execute("DELETE FROM reports WHERE review_id IN (SELECT id FROM reviews WHERE user_id=?)", (uid,))
+        db.execute("DELETE FROM reports WHERE reporter_id=?", (uid,))
+        db.execute("DELETE FROM reviews WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM checkins WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM friends WHERE user_id=? OR friend_id=?", (uid, uid))
+        db.execute("DELETE FROM friend_requests WHERE from_user_id=? OR to_user_id=?", (uid, uid))
+        db.execute("DELETE FROM messages WHERE sender_id=? OR recipient_id=?", (uid, uid))
+        db.execute("DELETE FROM search_cache WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM push_subscriptions WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM password_resets WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM email_verifications WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM login_events WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM web_sessions WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM users WHERE id=?", (uid,))
+        db.commit()
+        session.clear()
+        return redirect(url_for("login") + "?deleted=1")
     if request.method == "POST" and request.form.get("form") == "password":
         new = request.form.get("new_password", "")
         row = db.execute("SELECT password_hash FROM users WHERE id=?", (user["id"],)).fetchone()
@@ -4209,6 +4236,11 @@ def profile_form(user):
     <label>Current password</label><div class="pw_wrap"><input type="password" name="current_password" required autocomplete="current-password"><button type="button" class="pw_toggle">Show</button></div>
     <label>New password (at least 8 characters)</label><div class="pw_wrap"><input type="password" name="new_password" required autocomplete="new-password"><button type="button" class="pw_toggle">Show</button></div>
     <button type="submit">Change password</button></form></div>
+    <div class="card"><h2>Delete account</h2>
+    <p class="muted">This permanently deletes your account and everything in it — your reviews, check-ins, messages and friends. This cannot be undone.</p>
+    <form method="post"><input type="hidden" name="form" value="delete_account">
+    <label>Password</label><div class="pw_wrap"><input type="password" name="delete_password" required autocomplete="current-password"><button type="button" class="pw_toggle">Show</button></div>
+    <button type="submit" style="background:#7f1d1d" onclick="return confirm('Delete your account permanently? This cannot be undone.')">Delete my account</button></form></div>
     <script>document.querySelectorAll('.pw_toggle').forEach(function(b){{b.addEventListener('click',function(){{var i=b.parentElement.querySelector('input');var s=i.type==='password';i.type=s?'text':'password';b.textContent=s?'Hide':'Show';}});}});</script>"""
 
 @app.route("/")
