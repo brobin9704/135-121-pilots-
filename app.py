@@ -5407,15 +5407,44 @@ def _gps_cache_lookup(user_id, kind, lat, lon, radius):
         return results
     return None
 
+def _restore_last_search(user_id, kind):
+    """The user's last search for this kind, re-shown on page open
+    (Bobby's ask, 2026-12-10: results stay until he searches again).
+    The stored centre carries its own label ('your current location' or
+    the airport), so restored results say where they are for; the stored
+    airport/city keep the attach buttons pointing at the same place the
+    search itself used. A photo-less hotel/restaurant cache is stale
+    (same rule as _gps_cache_lookup) and is not restored."""
+    row = get_db().execute(
+        "SELECT radius, centre, results, airport_code, city FROM search_cache WHERE user_id=? AND kind=?",
+        (user_id, kind)).fetchone()
+    if not row or not row["centre"]:
+        return None
+    try:
+        results = json.loads(row["results"] or "[]")
+        centre = tuple(json.loads(row["centre"]))
+    except (TypeError, ValueError):
+        return None
+    if not results:
+        return None
+    if kind in ("hotel", "restaurant") and not any(r.get("image") for r in results):
+        return None
+    place = {"airport_code": row["airport_code"] or "", "city": row["city"] or ""}
+    return (centre, results, None, row["radius"], place)
+
+
 def at_location_section(kind, user):
-    """GPS-only search. One Search button; the tab opens empty.
+    """GPS + airport search card. One Search button per source.
     GPS coordinates are used for that one search only — never stored as a
     location, no tracking. A repeat Search at the same spot reuses the
-    cached results; the cache is never auto-loaded on page open."""
+    cached results, and the last search is re-shown on page open until
+    the user searches again (Bobby's ask, 2026-12-10)."""
     radius = SEARCH_RADIUS[kind]
     data = None
     gps_error = None
     searched = False
+    if request.method == "GET":
+        data = _restore_last_search(user["id"], kind)
     if request.method == "POST" and request.form.get("gps") == "1":
         searched = True
         try:
@@ -5463,7 +5492,7 @@ def at_location_section(kind, user):
                 if centre:
                     centre = (centre[0], centre[1], display)
                 data = (centre, results, error, radius, place)
-    btn_label = "Search again" if searched else f"Search {kind}s near me"
+    btn_label = "Search again" if (searched or data) else f"Search {kind}s near me"
     bar_state = "" if data else "disabled"
     empty = "" if data else ('<div class="search-empty"><p><strong>Nothing loaded yet.</strong></p>'
                              '<p class="muted">Tap Search to find places near your current location.</p></div>')
@@ -5501,18 +5530,24 @@ def at_location_section(kind, user):
         var msg = document.getElementById('gps_msg_{kind}');
         btn.addEventListener('click', function(){{
           if (!navigator.geolocation) {{ msg.textContent = 'Location is not available on this device.'; return; }}
+          if (btn.disabled) return;
           btn.disabled = true;
           btn.textContent = 'Searching…';
           msg.textContent = 'Getting your location…';
+          // Paint the feedback first (same 80ms beat as the airport form):
+          // iOS WebView will not repaint mid-task before the GPS wait.
+          setTimeout(function(){{
           navigator.geolocation.getCurrentPosition(function(pos){{
+            msg.textContent = 'Searching near you — this can take a few seconds.';
             document.getElementById('gps_lat_{kind}').value = pos.coords.latitude;
             document.getElementById('gps_lon_{kind}').value = pos.coords.longitude;
-            document.getElementById('gps_form_{kind}').submit();
+            setTimeout(function(){{ document.getElementById('gps_form_{kind}').submit(); }}, 80);
           }}, function(){{
             btn.disabled = false;
             btn.textContent = '{esc(btn_label)}';
             msg.textContent = 'Location unavailable — allow location access for this site and try again.';
           }}, {{timeout: 15000, maximumAge: 60000}});
+          }}, 80);
         }});
       }})();
       </script>"""
