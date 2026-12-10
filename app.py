@@ -3548,8 +3548,21 @@ ATC_AUDIO_JS = """
 
   function pickVoice(){
     try{
+      // iOS ships novelty voices (Zarvox, Albert, Bells…) that sound slow
+      // and robotic; a random pick landed on them. Exclude the novelty set
+      // and prefer a natural voice.
+      var BAD=['albert','bad news','bahh','bells','boing','bubbles','cellos','deranged','fred','good news','hysterical','jester','organ','pipe organ','princess','superstar','trinoids','whisper','zarvox','grandma','grandpa','rocko','shelley','flo','eddy','reed','sandy','junior','ralph','bruce','agnes','vicki','victoria','princess'];
+      var GOOD=['samantha','alex','daniel','karen','moira','tessa','fiona','google us english','zira','aria','jenny'];
       var vs=speechSynthesis.getVoices().filter(function(v){return v.lang&&v.lang.toLowerCase().indexOf('en')===0;});
-      if(vs.length) voice=vs[Math.floor(Math.random()*vs.length)];
+      if(!vs.length) return;
+      var ok=vs.filter(function(v){ var n=(v.name||'').toLowerCase(); return !BAD.some(function(b){return n.indexOf(b)>=0;}); });
+      var pool=ok.length?ok:vs;
+      var pref=pool.filter(function(v){ var n=(v.name||'').toLowerCase(); return GOOD.some(function(g){return n.indexOf(g)>=0;}); });
+      if(pref.length) voice=pref[Math.floor(Math.random()*pref.length)];
+      else{
+        var dflt=pool.filter(function(v){return v.default;});
+        voice=dflt.length?dflt[0]:pool[0];
+      }
     }catch(_){}
   }
   if(HAS_TTS){ pickVoice(); speechSynthesis.onvoiceschanged=pickVoice; }
