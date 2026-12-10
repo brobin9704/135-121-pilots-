@@ -1517,7 +1517,7 @@ html.light .brand-tag{color:#0086E8}
 .topnav a{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);border-color:transparent;border-radius:999px;padding:12px 20px;color:#fff;text-decoration:none;font-weight:700;font-size:15px}
 .topnav a.on{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff;border-color:transparent}
 .topbar-right{margin-left:auto;display:flex;align-items:center;gap:6px}
-.menu-btn{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff;border:none;font-weight:700;font-size:14px;border-radius:999px;padding:10px 16px;cursor:pointer;min-height:44px;font-family:inherit;white-space:nowrap;flex:0 0 auto}
+.menu-btn{width:auto;background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff;border:none;font-weight:700;font-size:14px;border-radius:999px;padding:10px 16px;cursor:pointer;min-height:44px;font-family:inherit;white-space:nowrap;flex:0 0 auto}
 .menu-panel{background:rgba(8,42,78,.92);border:1px solid rgba(140,200,255,.28);border-radius:18px;padding:14px;margin:10px 0 4px;box-shadow:0 18px 40px rgba(0,0,0,.35)}
 .menu-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
 .menu-tile{position:relative;background:rgba(79,195,255,.10);border:1px solid rgba(140,200,255,.22);border-radius:14px;padding:12px 4px;text-align:center;text-decoration:none;color:#f2f8ff;font-weight:700;font-size:12.5px;display:block;box-sizing:border-box}
