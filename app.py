@@ -3444,7 +3444,10 @@ def verify_email(token):
                     '<div class="card"><h2>Link expired</h2>'
                     '<p class="muted">That verification link is invalid or expired. Request a new one.</p>'
                     f'<p><a href="{url_for("resend_verification")}">Resend verification email</a></p></div>')
-    if request.method == "GET":
+    if request.method != "POST":
+        # GET and HEAD both land here: mail gateways prefetch with both, and
+        # Flask serves HEAD through this route with method "HEAD" — an
+        # == "GET" check let HEAD fall through and consume the token.
         return page("Verify email", None,
                     '<div class="card"><h2>Verify your email</h2>'
                     '<p>Tap the button below to finish creating your account.</p>'
