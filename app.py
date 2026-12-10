@@ -1517,7 +1517,7 @@ html.light .brand-tag{color:#0086E8}
 .topnav a{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);border-color:transparent;border-radius:999px;padding:12px 20px;color:#fff;text-decoration:none;font-weight:700;font-size:15px}
 .topnav a.on{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff;border-color:transparent}
 .topbar-right{margin-left:auto;display:flex;align-items:center;gap:6px}
-.menu-btn{width:auto;background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff;border:none;font-weight:700;font-size:14px;border-radius:999px;padding:10px 16px;cursor:pointer;min-height:44px;font-family:inherit;white-space:nowrap;flex:0 0 auto}
+.menu-btn{width:auto;background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff;border:none;font-weight:700;font-size:13px;border-radius:999px;padding:7px 12px;cursor:pointer;min-height:36px;font-family:inherit;white-space:nowrap;flex:0 0 auto}
 .menu-panel{background:rgba(8,42,78,.92);border:1px solid rgba(140,200,255,.28);border-radius:18px;padding:14px;margin:10px 0 4px;box-shadow:0 18px 40px rgba(0,0,0,.35)}
 .menu-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
 .menu-tile{position:relative;background:rgba(79,195,255,.10);border:1px solid rgba(140,200,255,.22);border-radius:14px;padding:12px 4px;text-align:center;text-decoration:none;color:#f2f8ff;font-weight:700;font-size:12.5px;display:block;box-sizing:border-box}
@@ -1774,7 +1774,7 @@ html.hide-resultsmap .resultsmap{display:none}
 .home-stack{display:flex;flex-direction:column;gap:20px;min-width:0}
 .home-stack .card{margin:0}
 @media(max-width:1020px){.home-grid{grid-template-columns:1fr 1fr}.home-stack{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}.qa-grid{grid-template-columns:repeat(2,1fr)}}
-@media(max-width:680px){.hero{padding:20px 16px}.hero h1{font-size:24px}.brand-logo img{height:32px}.menu-btn{padding:8px 10px;font-size:12.5px;min-height:40px}.brand-logo img{height:28px}.topbar{gap:5px}.topbar-logout{padding:6px 7px;font-size:12px;margin-left:0}.avatar-link img,.avatar-link .avatar-initial{width:32px;height:32px;font-size:15px}.hero-avatar img{max-width:64px;max-height:64px}.topbar{gap:6px;padding:10px 2px}.topbar-right{gap:2px}.topbar-div{display:none}.icon-btn{min-width:36px;padding:6px}.topnav a{padding:9px 6px;font-size:11px;white-space:nowrap;min-height:36px}.loc-actions{flex-direction:column}#locmap{height:240px!important}.rc-photo{flex:0 0 80px;width:80px;height:80px}.rc-top{gap:10px}}
+@media(max-width:680px){.hero{padding:20px 16px}.hero h1{font-size:24px}.brand-logo img{height:32px}.menu-btn{padding:6px 9px;font-size:12px;min-height:34px}.brand-logo img{height:28px}.topbar{gap:5px}.topbar-logout{padding:6px 7px;font-size:12px;margin-left:0}.avatar-link img,.avatar-link .avatar-initial{width:32px;height:32px;font-size:15px}.hero-avatar img{max-width:64px;max-height:64px}.topbar{gap:6px;padding:10px 2px}.topbar-right{gap:2px}.topbar-div{display:none}.icon-btn{min-width:36px;padding:6px}.topnav a{padding:9px 6px;font-size:11px;white-space:nowrap;min-height:36px}.loc-actions{flex-direction:column}#locmap{height:240px!important}.rc-photo{flex:0 0 80px;width:80px;height:80px}.rc-top{gap:10px}}
 .loc-card{background:rgba(8,42,78,.82);border:1px solid rgba(140,200,255,.22)}
 .loc-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .loc-head>*{min-width:0}
@@ -3280,7 +3280,7 @@ PRIVACY_BODY = """<h1>Privacy Policy</h1>
 <h2>Your control</h2>
 <ul>
 <li>You can edit your profile and your reviews at any time.</li>
-<li>To delete your account and your data, email the operator at <a href="mailto:bobby@btwnflghts.com">bobby@btwnflghts.com</a>.</li>
+<li>You can delete your account and your data yourself in My Profile → Delete account, or email the operator at <a href="mailto:bobby@btwnflghts.com">bobby@btwnflghts.com</a>.</li>
 <li>BtwnFlghts is for pilots and crew. It is not directed at children.</li>
 <li>If this policy changes, the updated version will be posted on this page with a new date.</li>
 </ul>
