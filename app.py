@@ -906,6 +906,8 @@ def _info_score(r):
     for key in ("name", "address", "phone", "website", "cuisine", "hours"):
         if (r.get(key) or "").strip():
             score += 1
+    if r.get("image") or r.get("logo"):
+        score += 1
     if r.get("rating") is not None:
         score += 1
     if r.get("review_count"):
@@ -963,8 +965,9 @@ def _collapse_same_address(results):
             if not placed:
                 clusters.append([r])
         for cl in clusters:
-            # max keeps the first (highest-priority source) on a tie.
-            out.append(max(cl, key=_info_score))
+            # max keeps the first (highest-priority source) on a tie; the
+            # winner still backfills what it lacks from the whole cluster.
+            out.append(_fill_missing(max(cl, key=_info_score), cl))
     return out
 
 def _name_tokens(name):
@@ -1046,15 +1049,35 @@ def _collapse_nearby_duplicates(results):
                 break
         else:
             clusters.append([r])
-    # max keeps the first (highest-priority source) on a tie.
-    return [max(cl, key=_info_score) for cl in clusters]
+    # max keeps the first (highest-priority source) on a tie; the winner
+    # still backfills what it lacks from the whole cluster.
+    return [_fill_missing(max(cl, key=_info_score), cl) for cl in clusters]
+
+def _fill_missing(winner, others):
+    """Copy fields the winner lacks from duplicate records of the same
+    place — a Yelp twin carries the photo and rating the Overpass winner
+    lacks, and picking one card must not throw the others' data away."""
+    for other in others:
+        if other is winner:
+            continue
+        for k in ("image", "logo", "phone", "website", "hours", "cuisine", "address"):
+            if not (winner.get(k) or "") and (other.get(k) or ""):
+                winner[k] = other[k]
+        if winner.get("rating") is None and other.get("rating") is not None:
+            winner["rating"] = other["rating"]
+        if not winner.get("review_count") and other.get("review_count"):
+            winner["review_count"] = other["review_count"]
+    return winner
+
 
 def _merge_place_results(*sources):
     """Crosscheck merge: union of sources, deduped by name + location.
 
     Earlier sources win on a duplicate; later ones only add places the
-    earlier ones missed. Sorted nearest first. Priority is Overpass, then
-    Nominatim, then Yelp, then Google Places.
+    earlier ones missed — but a duplicate still backfills the fields the
+    winner lacks (photo, rating, phone) via _fill_missing. Sorted nearest
+    first. Priority is Overpass, then Nominatim, then Yelp, then Google
+    Places.
     """
     merged = {}
     for src in sources:
@@ -1063,7 +1086,10 @@ def _merge_place_results(*sources):
                 key = (_normalize_place_name(r.get("name")), round(float(r["lat"]), 4), round(float(r["lon"]), 4))
             except (KeyError, TypeError, ValueError):
                 continue
-            merged.setdefault(key, r)
+            if key in merged:
+                _fill_missing(merged[key], [r])
+            else:
+                merged[key] = r
     results = _collapse_same_address(list(merged.values()))
     results = _collapse_nearby_duplicates(results)
     return sorted(results, key=lambda x: x.get("distance", 999))
