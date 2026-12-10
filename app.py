@@ -3602,9 +3602,9 @@ ATC_AUDIO_JS = """
         if(speechSynthesis.speaking||speechSynthesis.pending){ speechSynthesis.cancel(); }
         var u=new SpeechSynthesisUtterance(text);
         if(voice) u.voice=voice;
-        u.rate=0.95+Math.random()*0.05;
+        u.rate=1.22+Math.random()*0.08;
         u.pitch=1.0;
-        u.volume=0.55;
+        u.volume=0.85;
         u.onend=fin; u.onerror=fin;
         setTimeout(fin,15000);
         speaking=true;
