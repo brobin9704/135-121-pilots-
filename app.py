@@ -3007,21 +3007,26 @@ def visible_reviews(rows, user):
 
 def blocked_ids(user_id):
     """Ids this user has blocked: their reviews vanish from the user's
-    views instantly. Cached per request."""
-    if not hasattr(g, "_blocked_ids"):
+    views instantly. Cached per request, keyed by user."""
+    if not hasattr(g, "_blocked_map"):
+        g._blocked_map = {}
+    if user_id not in g._blocked_map:
         rows = get_db().execute(
             "SELECT blocked_id FROM blocks WHERE blocker_id = ?", (user_id,)).fetchall()
-        g._blocked_ids = {r["blocked_id"] for r in rows}
-    return g._blocked_ids
+        g._blocked_map[user_id] = {r["blocked_id"] for r in rows}
+    return g._blocked_map[user_id]
 
 
 def blocked_by_ids(user_id):
-    """Ids of users who have blocked this user. Cached per request."""
-    if not hasattr(g, "_blocked_by_ids"):
+    """Ids of users who have blocked this user. Cached per request,
+    keyed by user."""
+    if not hasattr(g, "_blocked_by_map"):
+        g._blocked_by_map = {}
+    if user_id not in g._blocked_by_map:
         rows = get_db().execute(
             "SELECT blocker_id FROM blocks WHERE blocked_id = ?", (user_id,)).fetchall()
-        g._blocked_by_ids = {r["blocker_id"] for r in rows}
-    return g._blocked_by_ids
+        g._blocked_by_map[user_id] = {r["blocker_id"] for r in rows}
+    return g._blocked_by_map[user_id]
 
 
 def blocked_either_way(a, b):
