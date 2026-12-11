@@ -1508,7 +1508,7 @@ nav a.active{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 10
 .friend-pin-count{position:absolute;top:-3px;right:-3px;z-index:2;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:#0086E8;color:#fff;border:1.5px solid #fff;font-size:10.5px;font-weight:700;display:flex;align-items:center;justify-content:center;box-sizing:border-box;box-shadow:0 1px 4px rgba(0,0,0,.4)}
 .friend-pin-label{position:absolute;top:43px;left:50%;transform:translateX(-50%);max-width:88px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:rgba(15,23,42,.85);color:#fff;font-size:10.5px;font-weight:600;line-height:1.3;padding:1px 6px;border-radius:999px;pointer-events:none;box-shadow:0 1px 4px rgba(0,0,0,.4)}
 .gm-style-iw,.leaflet-popup-content{color:#0f172a}
-.topbar{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:14px;padding:10px 4px;background:rgba(4,24,46,.72);backdrop-filter:blur(8px);border-bottom:1px solid rgba(140,200,255,.22)}
+.topbar{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:14px;padding:calc(10px + env(safe-area-inset-top)) 4px 10px;background:rgba(4,24,46,.72);backdrop-filter:blur(8px);border-bottom:1px solid rgba(140,200,255,.22)}
 .brand-logo{display:inline-flex;align-items:center;flex:0 0 auto;flex-direction:column;text-decoration:none}
 .brand-tag{font-family:'Poppins','Manrope',system-ui,sans-serif;font-style:italic;font-weight:400;font-size:8px;color:#ffffff;white-space:nowrap;margin-top:0;line-height:1.1;text-decoration:none}
 html.light .brand-tag{color:#0086E8}
@@ -2535,7 +2535,7 @@ def page(title, user, body, flash=None, error=None, chat=False):
                   '<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&family=Poppins:wght@500;600;700;800&display=swap" rel="stylesheet">')
     lock_cls = ' class="chat-lock"' if chat else ""
     return render_template_string(f"""<!doctype html><html lang="en"{lock_cls}><head>
-      <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+      <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
       {OG_HEAD}
       {pwa_head}
       {fonts_head}
@@ -3616,7 +3616,7 @@ def login_page(error=None):
     err = f'<div class="error">{error}</div>' if error else ""
     note = '<div class="notice">Your account has been deleted.</div>' if request.args.get("deleted") else ""
     return render_template_string(f"""<!doctype html><html lang="en"><head>
-      <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+      <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
       {OG_HEAD}
       <title>Log in - BtwnFlghts</title><style>
       body{{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#e2e8f0;
