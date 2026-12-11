@@ -6304,6 +6304,8 @@ def friends():
     others = db.execute(
         "SELECT * FROM users WHERE id != ? AND id NOT IN (SELECT friend_id FROM friends WHERE user_id = ?)",
         (user["id"], user["id"])).fetchall()
+    _hide = blocked_ids(user["id"]) | blocked_by_ids(user["id"])
+    others = [o for o in others if o["id"] not in _hide]
     if others:
         add_card = (f'<div class="card mini"><h2>Add a friend</h2><form method="post">'
                     f"<label>Pilot's name (as on their account)</label>"
@@ -7061,7 +7063,8 @@ def _messages_html(user, db):
     convos = {s["other_id"] for s in summaries}
     others = db.execute(
         "SELECT id, name, airline, base FROM users WHERE id != ? ORDER BY name", (user["id"],)).fetchall()
-    fresh = [o for o in others if o["id"] not in convos]
+    fresh = [o for o in others if o["id"] not in convos
+             and o["id"] not in (blocked_ids(user["id"]) | blocked_by_ids(user["id"]))]
     if fresh:
         new_items = ""
         for o in fresh:
