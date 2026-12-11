@@ -3810,6 +3810,7 @@ def profile():
         db.execute("DELETE FROM friends WHERE user_id=? OR friend_id=?", (uid, uid))
         db.execute("DELETE FROM friend_requests WHERE from_user_id=? OR to_user_id=?", (uid, uid))
         db.execute("DELETE FROM messages WHERE sender_id=? OR recipient_id=?", (uid, uid))
+        db.execute("DELETE FROM blocks WHERE blocker_id=? OR blocked_id=?", (uid, uid))
         db.execute("DELETE FROM search_cache WHERE user_id=?", (uid,))
         db.execute("DELETE FROM push_subscriptions WHERE user_id=?", (uid,))
         db.execute("DELETE FROM password_resets WHERE user_id=?", (uid,))
