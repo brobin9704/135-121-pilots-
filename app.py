@@ -237,6 +237,13 @@ SQLITE_SCHEMA = """
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
         UNIQUE(review_id, reporter_id)
     );
+    CREATE TABLE IF NOT EXISTS blocks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        blocker_id INTEGER NOT NULL REFERENCES users(id),
+        blocked_id INTEGER NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(blocker_id, blocked_id)
+    );
     CREATE TABLE IF NOT EXISTS password_resets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER NOT NULL REFERENCES users(id),
@@ -356,6 +363,13 @@ POSTGRES_SCHEMA = """
         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
         UNIQUE(review_id, reporter_id)
     );
+    CREATE TABLE IF NOT EXISTS blocks (
+        id SERIAL PRIMARY KEY,
+        blocker_id INTEGER NOT NULL REFERENCES users(id),
+        blocked_id INTEGER NOT NULL REFERENCES users(id),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        UNIQUE(blocker_id, blocked_id)
+    );
     CREATE TABLE IF NOT EXISTS password_resets (
         id SERIAL PRIMARY KEY,
         user_id INTEGER NOT NULL REFERENCES users(id),
@@ -469,6 +483,7 @@ def init_db():
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified INTEGER NOT NULL DEFAULT 1")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS position TEXT")
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_accepted_at INTEGER")
             cur.execute("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS phone TEXT")
             cur.execute("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS address TEXT")
             cur.execute("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS lat REAL")
@@ -522,6 +537,10 @@ def init_db():
                 db.execute(_stmt)
             except sqlite3.OperationalError:
                 pass  # column already exists
+        try:
+            db.execute("ALTER TABLE users ADD COLUMN terms_accepted_at INTEGER")
+        except sqlite3.OperationalError:
+            pass  # column already exists
         for _col in ("phone", "address", "lat", "lon"):
             try:
                 db.execute(f"ALTER TABLE reviews ADD COLUMN {_col} {'REAL' if _col in ('lat','lon') else 'TEXT'}")
@@ -577,12 +596,33 @@ def _safe_next():
     return None
 
 
+# Routes a signed-in member may always reach, even before accepting the
+# current Terms of Use: the acceptance page itself, signing out, and the
+# background feeds the open app polls (they return JSON, not pages).
+_TERMS_EXEMPT = {"accept_terms", "logout", "api_updates", "conversation_updates",
+                 "push_vapid_key", "push_subscribe", "push_unsubscribe",
+                 "photo", "profile_photo"}
+
+
+def _terms_accepted(user):
+    try:
+        return bool(user["terms_accepted_at"])
+    except (KeyError, IndexError):
+        return True  # column missing (pre-migration row shape): never lock out
+
+
 def login_required(view):
     from functools import wraps
     @wraps(view)
     def wrapped(*a, **kw):
-        if not current_user():
+        user = current_user()
+        if not user:
             return redirect(url_for("login", next=request.path))
+        # Apple Guideline 1.2: members agree to the Terms of Use (with its
+        # zero-tolerance policy) before using the app. Registration records
+        # the agreement; existing accounts accept once, here.
+        if request.endpoint not in _TERMS_EXEMPT and not _terms_accepted(user):
+            return redirect(url_for("accept_terms", next=request.path))
         return view(*a, **kw)
     return wrapped
 
@@ -2959,7 +2999,51 @@ def hidden_review_ids():
 def visible_reviews(rows, user):
     hidden = hidden_review_ids()
     uid = user["id"] if user else None
-    return [r for r in rows if r["id"] not in hidden or r["user_id"] == uid]
+    blocked = blocked_ids(uid) if uid else set()
+    return [r for r in rows
+            if (r["id"] not in hidden or r["user_id"] == uid)
+            and (r["user_id"] not in blocked or r["user_id"] == uid)]
+
+
+def blocked_ids(user_id):
+    """Ids this user has blocked: their reviews vanish from the user's
+    views instantly. Cached per request."""
+    if not hasattr(g, "_blocked_ids"):
+        rows = get_db().execute(
+            "SELECT blocked_id FROM blocks WHERE blocker_id = ?", (user_id,)).fetchall()
+        g._blocked_ids = {r["blocked_id"] for r in rows}
+    return g._blocked_ids
+
+
+def blocked_by_ids(user_id):
+    """Ids of users who have blocked this user. Cached per request."""
+    if not hasattr(g, "_blocked_by_ids"):
+        rows = get_db().execute(
+            "SELECT blocker_id FROM blocks WHERE blocked_id = ?", (user_id,)).fetchall()
+        g._blocked_by_ids = {r["blocker_id"] for r in rows}
+    return g._blocked_by_ids
+
+
+def blocked_either_way(a, b):
+    row = get_db().execute(
+        "SELECT 1 AS x FROM blocks WHERE (blocker_id = ? AND blocked_id = ?) "
+        "OR (blocker_id = ? AND blocked_id = ?)", (a, b, b, a)).fetchone()
+    return bool(row)
+
+
+# Objectionable-content filter (Apple Guideline 1.2): reviews and messages
+# are screened server-side before they are stored. Word-boundary matching,
+# so innocent words that merely contain a listed string are not caught.
+_OBJECTIONABLE_RE = re.compile(
+    r"\b(fuck\w*|motherfucker|shit\w*|bullshit|bitch\w*|bastard\w*|"
+    r"asshole\w*|arsehole\w*|cunt\w*|whore\w*|slut\w*|dickhead\w*|"
+    r"nigger\w*|nigga\w*|faggot\w*|spic|kike|chink|wetback|"
+    r"porn\w*|retard(ed)?)\b",
+    re.IGNORECASE)
+
+
+def _contains_objectionable(text):
+    return bool(text) and bool(_OBJECTIONABLE_RE.search(text))
 
 def review_card(r, user):
     tags = "".join(f'<span class="tag">{esc(t.strip())}</span>' for t in (r["tags"] or "").split(",") if t.strip())
@@ -3108,6 +3192,8 @@ def register():
         username = request.form.get("username", "").strip().lower()
         if not name or not email or not password or not username:
             return page("Register", None, register_form(), error="Name, username, email, and password are required.")
+        if not request.form.get("terms"):
+            return page("Register", None, register_form(), error="Please agree to the Terms of Use to create your account.")
         db = get_db()
         uerr = _username_error(db, username)
         if uerr:
@@ -3134,16 +3220,16 @@ def register():
             return page("Register", None, register_form(), error="That email is already registered. Try logging in.")
         params = (name, request.form.get("airline", "").strip(), request.form.get("base", "").strip(),
                   request.form.get("aircraft", "").strip(), email, generate_password_hash(password), role,
-                  username, position)
+                  username, position, int(time.time()))
         try:
             if USE_POSTGRES:
                 cur = db.execute(
-                    "INSERT INTO users (name, airline, base, aircraft, email, password_hash, role, username, email_verified, position) "
-                    "VALUES (?,?,?,?,?,?,?,?,0,?) RETURNING id", params)
+                    "INSERT INTO users (name, airline, base, aircraft, email, password_hash, role, username, email_verified, position, terms_accepted_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,0,?,?) RETURNING id", params)
                 new_id = cur.fetchone()["id"]
             else:
                 cur = db.execute(
-                    "INSERT INTO users (name, airline, base, aircraft, email, password_hash, role, username, email_verified, position) VALUES (?,?,?,?,?,?,?,?,0,?)",
+                    "INSERT INTO users (name, airline, base, aircraft, email, password_hash, role, username, email_verified, position, terms_accepted_at) VALUES (?,?,?,?,?,?,?,?,0,?,?)",
                     params)
                 new_id = cur.lastrowid
             db.commit()
@@ -3172,6 +3258,7 @@ def register_form():
     <label>Airline</label><input name="airline"><label>Base</label><input name="base">
     <label>Aircraft</label><input name="aircraft"><label>Email</label><input type="email" name="email" required>
     <label>Password</label><div class="pw_wrap"><input type="password" name="password" required autocomplete="new-password"><button type="button" class="pw_toggle">Show</button></div>
+    <label><input type="checkbox" name="terms" value="1" required style="width:auto"> I agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Use</a>, including its zero-tolerance policy for objectionable content and abusive behavior.</label>
     <button type="submit">Register</button></form>
     <p class="muted">We'll email you a link to verify your email and finish signing up.</p>
     <p>Already have an account? <a href="/login">Log in</a></p></div>
@@ -3209,6 +3296,31 @@ def login():
             return redirect(_safe_next() or url_for("index"))
         return login_page(error="Email/username or password did not match.")
     return login_page()
+
+
+@app.route("/accept-terms", methods=["GET", "POST"])
+@login_required
+def accept_terms():
+    """One-time Terms of Use acceptance for accounts created before the
+    agreement step existed (new accounts agree when they register)."""
+    user = current_user()
+    if _terms_accepted(user):
+        return redirect(_safe_next() or url_for("index"))
+    if request.method == "POST":
+        db = get_db()
+        db.execute("UPDATE users SET terms_accepted_at=? WHERE id=?",
+                   (int(time.time()), user["id"]))
+        db.commit()
+        return redirect(_safe_next() or url_for("index"))
+    nxt = request.args.get("next") or ""
+    nxt_field = (f'<input type="hidden" name="next" value="{esc(nxt)}">'
+                 if nxt.startswith("/") and not nxt.startswith("//") else "")
+    body = """<div class="card"><h2>Terms of Use</h2>
+    <p>Before you continue, please agree to the BtwnFlghts <a href="/terms" target="_blank" rel="noopener">Terms of Use</a>.</p>
+    <p>BtwnFlghts has <strong>no tolerance for objectionable content or abusive behavior</strong>. Reviews and messages are screened, members can report and block, and accounts that break the terms are removed.</p>
+    <form method="post">""" + nxt_field + """<button type="submit">I agree to the Terms of Use</button></form>
+    <p class="muted">If you don&rsquo;t agree, you can <a href="/logout">log out</a> instead.</p></div>"""
+    return page("Terms of Use", user, body)
 
 # ------------------------------------------------------- public info pages
 # How BtwnFlghts Works / Privacy Policy / Terms of Use. Public on purpose
@@ -3287,7 +3399,7 @@ PRIVACY_BODY = """<h1>Privacy Policy</h1>
 </div>"""
 
 TERMS_BODY = """<h1>Terms of Use</h1>
-<p class="effective">Effective November 24, 2026</p>
+<p class="effective">Effective December 11, 2026</p>
 <div class="card info-card">
 <h2>Who may use BtwnFlghts</h2>
 <p>BtwnFlghts is for pilots and crew. One account per person — don&rsquo;t share your account with anyone else. Give accurate information when you sign up, and keep your sign-in details secure. You&rsquo;re responsible for activity on your account, so tell the operator if you think someone else has used it.</p>
@@ -3313,7 +3425,7 @@ TERMS_BODY = """<h1>Terms of Use</h1>
 </div>
 <div class="card info-card">
 <h2>Moderation</h2>
-<p>Members can report reviews. A review flagged by three or more members is hidden automatically — you can still see your own hidden review, with a notice that it&rsquo;s hidden. The operator may remove content, or close accounts, that break these terms.</p>
+<p>BtwnFlghts has no tolerance for objectionable content or abusive behavior. Reviews and messages are screened by an automated filter before they are posted. Members can report reviews — a review flagged by three or more members is hidden automatically (you can still see your own hidden review, with a notice that it&rsquo;s hidden). Members can also block another member at any time: blocking instantly removes that member&rsquo;s reviews and messages from your view and ends your connection with them. The operator is notified of every report and block, reviews reports within 24 hours, and may remove content or close the accounts of members who break these terms.</p>
 </div>
 <div class="card info-card">
 <h2>Information and the service</h2>
@@ -3773,7 +3885,21 @@ def profile():
         return page("My Profile", user, profile_form(user), flash="Profile updated.")
     admin_card = (f'<div class="card"><h2>Admin</h2><p><a href="{url_for("admin")}">View app stats</a> — '
                   'registered users, check-ins, reviews.</p></div>') if _is_admin(user) else ""
-    return page("My Profile", user, profile_form(user) + admin_card)
+    blocked_rows = db.execute(
+        "SELECT u.id, u.name FROM blocks b JOIN users u ON u.id = b.blocked_id "
+        "WHERE b.blocker_id = ? ORDER BY u.name", (user["id"],)).fetchall()
+    blocked_card = ""
+    if blocked_rows:
+        _bitems = "".join(
+            f'<li class="person-row"><span class="p-ava">{_avatar_html(b["id"], 46)}</span>'
+            f'<div class="p-main"><div class="p-name">{esc(b["name"])}</div></div>'
+            f'<form method="post" class="p-act" action="{url_for("unblock_user", user_id=b["id"])}">'
+            f'<button type="submit" class="p-btn">Unblock</button></form></li>'
+            for b in blocked_rows)
+        blocked_card = ('<div class="card"><h2>Blocked members</h2>'
+                        '<p class="muted">You don&rsquo;t see reviews or messages from members you block.</p>'
+                        f'<ul class="person-list">{_bitems}</ul></div>')
+    return page("My Profile", user, profile_form(user) + blocked_card + admin_card)
 
 def _is_admin(user):
     """The app owner, set via the ADMIN_EMAIL env var (kept out of the repo)."""
@@ -3928,7 +4054,11 @@ def admin():
         hidden = " — hidden from others" if f["c"] >= 3 else ""
         flagged_rows += (f"<li><strong>{esc(r['place_name'])}</strong> ({esc(r['kind'])} · "
                          f"{esc(r['city'] or '')}) — {f['c']} report{'s' if f['c'] != 1 else ''}"
-                         f"{hidden}</li>")
+                         f"{hidden} "
+                         f'<form method="post" action="{url_for("admin_delete_review", review_id=r["id"])}" '
+                         f'style="display:inline;margin-left:8px">'
+                         f'<button type="submit" style="background:#7f1d1d;width:auto;padding:4px 10px" '
+                         f'onclick="return confirm(\'Delete this review?\')">Delete review</button></form></li>')
     attention = ""
     if flagged_rows or n_pending_requests:
         attention = (f'<div class="card"><h2>Needs attention</h2><ul>'
@@ -4004,11 +4134,18 @@ def admin():
                 f'<button type="submit" style="background:#7f1d1d;width:auto;padding:4px 10px" onclick="return confirm(\'Remove this profile photo?\')">'
                 f'Remove photo</button></form>')
 
+    def _remove_user_form(uid):
+        return (f' <form method="post" action="{url_for("admin_remove_user", user_id=uid)}" '
+                f'style="display:inline;margin-left:8px">'
+                f'<button type="submit" style="background:#7f1d1d;width:auto;padding:4px 10px" onclick="return confirm(\'Remove this user and all their content? This cannot be undone.\')">'
+                f'Remove user</button></form>')
+
     rows = "".join(
         f"<li>{_avatar_html(u['id'], 28)}<a href=\"{url_for('admin_user_profile', user_id=u['id'])}\">{esc(u['name'])}</a> — {esc(u['email'])} "
         f"({esc(u['role'] or 'pilot').title()} · {esc(u['airline'])} · {esc(u['base'])} · {esc(u['aircraft'])}) "
         f"<span class='muted'>joined {esc(_fmt_stamp(u['created_at']))}</span>"
-        f"{_remove_photo_form(u['id']) if u['has_photo'] else ''}</li>"
+        f"{_remove_photo_form(u['id']) if u['has_photo'] else ''}"
+        f"{_remove_user_form(u['id']) if u['id'] != user['id'] else ''}</li>"
         for u in users)
 
     # --- every login, most recent first, 20 per page ---
@@ -4051,6 +4188,52 @@ def admin():
             f'<p class="muted">Every login, most recent first, 20 at a time. Logins are recorded from the Nov 8 update onward; logins before it were not tracked.</p>'
             f'<ul>{login_rows or "<li class=\"muted\">No logins recorded yet.</li>"}</ul>{paging}</div>')
     return page("Admin", user, body)
+
+@app.route("/admin/delete-review/<int:review_id>", methods=["POST"])
+@login_required
+def admin_delete_review(review_id):
+    """Owner removes a reported review (reports are acted on within
+    24 hours — Apple Guideline 1.2)."""
+    user = current_user()
+    if not _is_admin(user):
+        return page("Admin", user, '<div class="card"><p class="muted">Not available.</p></div>')
+    db = get_db()
+    db.execute("DELETE FROM photos WHERE review_id=?", (review_id,))
+    db.execute("DELETE FROM reports WHERE review_id=?", (review_id,))
+    db.execute("DELETE FROM reviews WHERE id=?", (review_id,))
+    db.commit()
+    return redirect(url_for("admin"))
+
+
+@app.route("/admin/remove-user/<int:user_id>", methods=["POST"])
+@login_required
+def admin_remove_user(user_id):
+    """Owner ejects a member: the account and everything it owns is
+    deleted, the same cascade as a self-service account deletion."""
+    user = current_user()
+    if not _is_admin(user) or user_id == user["id"]:
+        return page("Admin", user, '<div class="card"><p class="muted">Not available.</p></div>')
+    db = get_db()
+    uid = user_id
+    db.execute("DELETE FROM photos WHERE review_id IN (SELECT id FROM reviews WHERE user_id=?)", (uid,))
+    db.execute("DELETE FROM reports WHERE review_id IN (SELECT id FROM reviews WHERE user_id=?)", (uid,))
+    db.execute("DELETE FROM reports WHERE reporter_id=?", (uid,))
+    db.execute("DELETE FROM reviews WHERE user_id=?", (uid,))
+    db.execute("DELETE FROM checkins WHERE user_id=?", (uid,))
+    db.execute("DELETE FROM friends WHERE user_id=? OR friend_id=?", (uid, uid))
+    db.execute("DELETE FROM friend_requests WHERE from_user_id=? OR to_user_id=?", (uid, uid))
+    db.execute("DELETE FROM messages WHERE sender_id=? OR recipient_id=?", (uid, uid))
+    db.execute("DELETE FROM blocks WHERE blocker_id=? OR blocked_id=?", (uid, uid))
+    db.execute("DELETE FROM search_cache WHERE user_id=?", (uid,))
+    db.execute("DELETE FROM push_subscriptions WHERE user_id=?", (uid,))
+    db.execute("DELETE FROM password_resets WHERE user_id=?", (uid,))
+    db.execute("DELETE FROM email_verifications WHERE user_id=?", (uid,))
+    db.execute("DELETE FROM login_events WHERE user_id=?", (uid,))
+    db.execute("DELETE FROM web_sessions WHERE user_id=?", (uid,))
+    db.execute("DELETE FROM users WHERE id=?", (uid,))
+    db.commit()
+    return redirect(url_for("admin"))
+
 
 @app.route("/admin/traffic")
 @login_required
@@ -5124,6 +5307,14 @@ def new_review():
         custom = request.form.get("custom_tags", "").strip()
         tags = ", ".join([t for t in chosen] + ([custom] if custom else []))
         anon = 1 if request.form.get("anonymous") else 0
+        if (_contains_objectionable(request.form.get("notes", ""))
+                or _contains_objectionable(request.form.get("place_name", ""))
+                or _contains_objectionable(custom)):
+            return page("Add review", user,
+                        '<div class="card"><h2>That language isn&rsquo;t allowed</h2>'
+                        '<p>BtwnFlghts has no tolerance for objectionable content. '
+                        'Please remove it and try again.</p>'
+                        '<p><a href="javascript:history.back()">Go back</a></p></div>')
         db = get_db()
         params = (user["id"], kind, request.form.get("place_name", "").strip(),
                   request.form.get("airport_code", "").strip().upper(), request.form.get("city", "").strip(),
@@ -5247,6 +5438,10 @@ def edit_review(review_id):
         custom = request.form.get("custom_tags", "").strip()
         vals["tags"] = ", ".join([t for t in chosen] + ([custom] if custom else []))
         vals["is_anonymous"] = 1 if request.form.get("anonymous") else 0
+        if _contains_objectionable(vals["notes"]) or _contains_objectionable(vals["place_name"]):
+            return page("Edit review", user,
+                        _edit_review_form(vals, kind, tag_list, photo_rows),
+                        error="That language isn't allowed on BtwnFlghts — please remove it and save again.")
         try:
             rating = int(vals["rating"])
         except (TypeError, ValueError):
@@ -5292,12 +5487,23 @@ def report_review(review_id):
         return redirect(back)
     if request.method == "POST":
         reason = request.form.get("reason", "").strip() or "Other"
+        inserted = False
         try:
             db.execute("INSERT INTO reports (review_id, reporter_id, reason) VALUES (?,?,?)",
                        (review_id, user["id"], reason))
             db.commit()
+            inserted = True
         except _INTEGRITY_ERRORS:
             db.rollback()
+        if inserted:
+            admin_email = os.environ.get("ADMIN_EMAIL", "").strip()
+            if admin_email:
+                send_email(admin_email, "BtwnFlghts: a review was reported",
+                           f"{user['name']} reported a review of {r['place_name']} "
+                           f"by {r['author']} (reason: {reason}).\n\n"
+                           "Reviews flagged by 3 members are hidden automatically. "
+                           "You can delete the review from the Admin dashboard "
+                           "(Needs attention) — reports are acted on within 24 hours.")
         if hasattr(g, "_hidden"):
             delattr(g, "_hidden")
         return redirect(back)
@@ -6090,6 +6296,9 @@ def friends():
                   f'<form method="post" class="p-act">'
                   f'<input type="hidden" name="remove_id" value="{fr["id"]}">'
                   f'<button type="submit" class="p-btn p-btn-danger" onclick="return confirm(\'Remove {_name_js} from your friends?\')">Remove</button>'
+                  f'</form>'
+                  f'<form method="post" class="p-act" action="{url_for("block_user", user_id=fr["id"])}">'
+                  f'<button type="submit" class="p-btn" onclick="return confirm(\'Block {_name_js}? You will no longer see their reviews or messages.\')">Block</button>'
                   f"</form></li>")
     others = db.execute(
         "SELECT * FROM users WHERE id != ? AND id NOT IN (SELECT friend_id FROM friends WHERE user_id = ?)",
@@ -6240,6 +6449,50 @@ def friends():
     return page("Friends", user, body, flash=flash, error=error)
 
 # ---------------------------------------------------------------- messages
+@app.route("/block/<int:user_id>", methods=["POST"])
+@login_required
+def block_user(user_id):
+    """Block a member (Apple Guideline 1.2): their reviews and messages
+    disappear from the blocker's view instantly, any friendship ends,
+    messaging stops both ways, and the operator is notified."""
+    user = current_user()
+    db = get_db()
+    other = db.execute("SELECT id, name, email FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not other or other["id"] == user["id"]:
+        return redirect(url_for("index"))
+    try:
+        db.execute("INSERT INTO blocks (blocker_id, blocked_id) VALUES (?,?)",
+                   (user["id"], other["id"]))
+        db.commit()
+    except _INTEGRITY_ERRORS:
+        db.rollback()
+    db.execute("DELETE FROM friends WHERE (user_id=? AND friend_id=?) OR (user_id=? AND friend_id=?)",
+               (user["id"], other["id"], other["id"], user["id"]))
+    db.execute("DELETE FROM friend_requests WHERE (from_user_id=? AND to_user_id=?) OR (from_user_id=? AND to_user_id=?)",
+               (user["id"], other["id"], other["id"], user["id"]))
+    db.commit()
+    admin_email = os.environ.get("ADMIN_EMAIL", "").strip()
+    if admin_email:
+        send_email(admin_email, "BtwnFlghts: a member was blocked",
+                   f"{user['name']} ({user['email']}) blocked {other['name']} ({other['email']}).\n\n"
+                   "The blocked member's reviews and messages are now hidden from "
+                   "the blocker, and any connection between them has been removed.")
+    ref = request.referrer or ""
+    if ref.startswith(request.host_url):
+        return redirect(ref)
+    return redirect(url_for("index"))
+
+
+@app.route("/unblock/<int:user_id>", methods=["POST"])
+@login_required
+def unblock_user(user_id):
+    user = current_user()
+    db = get_db()
+    db.execute("DELETE FROM blocks WHERE blocker_id=? AND blocked_id=?", (user["id"], user_id))
+    db.commit()
+    return redirect(url_for("profile"))
+
+
 def _conversation_rows(user_id):
     """All messages involving the user, newest first, with the other party's name."""
     return get_db().execute(
@@ -6278,6 +6531,8 @@ def _conversation_summaries(user_id):
     out = [{"other_id": a["other_id"], "latest": latest[a["other_id"]],
             "unread": unread[a["other_id"]]}
            for a in agg if a["other_id"] in latest]
+    _hide = blocked_ids(user_id) | blocked_by_ids(user_id)
+    out = [sm for sm in out if sm["other_id"] not in _hide]
     # Match the old inbox ordering exactly: newest conversation first by
     # its latest message's (created_at, id).
     out.sort(key=lambda s: (s["latest"]["created_at"], s["latest"]["id"]),
@@ -6472,6 +6727,10 @@ def messages():
             error = "Write something first."
         elif not db.execute("SELECT id FROM users WHERE id = ?", (to_id,)).fetchone():
             error = "That pilot no longer exists."
+        elif blocked_either_way(user["id"], to_id):
+            error = "Messaging isn't available with this member."
+        elif _contains_objectionable(body):
+            error = "That language isn't allowed on BtwnFlghts — please remove it and try again."
         if error:
             return page("Messages", user, _messages_html(user, db), error=error)
         db.execute("INSERT INTO messages (sender_id, recipient_id, body) VALUES (?,?,?)",
@@ -6840,11 +7099,15 @@ def _thread_pane_html(user, db, other):
     meta_parts = [orow["airline"], orow["base"], orow["aircraft"]] if orow else []
     meta = _loc_segments(same, theirs, meta_parts)
     dot = '<span class="mc-dot"></span>' if theirs else ""
+    _bname = (other["name"] or "").replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ").replace("\r", " ")
     head = (f'<div class="mc-thread-head">'
             f'<a class="mc-back" href="{url_for("messages")}" aria-label="Back to conversations">{_MC_SVG_CHEV}</a>'
             f'<span class="mc-ava">{_avatar_html(oid, 46)}{dot}</span>'
             f'<div class="mc-who"><div class="mc-tname">{esc(other["name"])}</div>'
-            f'<div class="mc-sub">{meta}</div></div></div>')
+            f'<div class="mc-sub">{meta}</div></div>'
+            f'<form method="post" action="{url_for("block_user", user_id=oid)}" style="margin-left:auto">'
+            f'<button type="submit" style="width:auto;padding:6px 12px;background:#7f1d1d" '
+            f'onclick="return confirm(\'Block {_bname}? You will no longer see their reviews or messages, and they will not be able to message you.\')">Block</button></form></div>')
     rows = db.execute(
         "SELECT * FROM messages WHERE (sender_id = ? AND recipient_id = ?) "
         "OR (sender_id = ? AND recipient_id = ?) ORDER BY created_at ASC, id ASC",
@@ -6919,9 +7182,13 @@ def conversation(user_id):
     other = db.execute("SELECT id, name FROM users WHERE id = ?", (user_id,)).fetchone()
     if not other or other["id"] == user["id"]:
         return redirect(url_for("messages"))
+    if blocked_either_way(user["id"], other["id"]):
+        if request.headers.get("X-PCC-Ajax") == "1":
+            return jsonify({"ok": False}), 400
+        return redirect(url_for("messages"))
     if request.method == "POST":
         body = (request.form.get("body") or "").strip()
-        if body:
+        if body and not _contains_objectionable(body):
             if USE_POSTGRES:
                 cur = db.execute("INSERT INTO messages (sender_id, recipient_id, body) VALUES (?,?,?) RETURNING id",
                                  (user["id"], other["id"], body[:2000]))
@@ -6965,6 +7232,8 @@ def conversation_updates(user_id):
     db = get_db()
     other = db.execute("SELECT id, name FROM users WHERE id = ?", (user_id,)).fetchone()
     if not other or other["id"] == user["id"]:
+        return jsonify({"messages": [], "own_last_read": False})
+    if blocked_either_way(user["id"], other["id"]):
         return jsonify({"messages": [], "own_last_read": False})
     after = request.args.get("after", 0, type=int) or 0
     rows = db.execute(
