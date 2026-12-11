@@ -601,7 +601,7 @@ def _safe_next():
 # background feeds the open app polls (they return JSON, not pages).
 _TERMS_EXEMPT = {"accept_terms", "logout", "api_updates", "conversation_updates",
                  "push_vapid_key", "push_subscribe", "push_unsubscribe",
-                 "photo", "profile_photo"}
+                 "photo", "profile_photo", "terms", "privacy", "how_it_works"}
 
 
 def _terms_accepted(user):
@@ -3263,7 +3263,7 @@ def register_form():
     <label>Airline</label><input name="airline"><label>Base</label><input name="base">
     <label>Aircraft</label><input name="aircraft"><label>Email</label><input type="email" name="email" required>
     <label>Password</label><div class="pw_wrap"><input type="password" name="password" required autocomplete="new-password"><button type="button" class="pw_toggle">Show</button></div>
-    <label><input type="checkbox" name="terms" value="1" required style="width:auto"> I agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Use</a>, including its zero-tolerance policy for objectionable content and abusive behavior.</label>
+    <label><input type="checkbox" name="terms" value="1" required style="width:auto"> I agree to the <a href="/terms">Terms of Use</a>, including its zero-tolerance policy for objectionable content and abusive behavior.</label>
     <button type="submit">Register</button></form>
     <p class="muted">We'll email you a link to verify your email and finish signing up.</p>
     <p>Already have an account? <a href="/login">Log in</a></p></div>
@@ -3321,7 +3321,7 @@ def accept_terms():
     nxt_field = (f'<input type="hidden" name="next" value="{esc(nxt)}">'
                  if nxt.startswith("/") and not nxt.startswith("//") else "")
     body = """<div class="card"><h2>Terms of Use</h2>
-    <p>Before you continue, please agree to the BtwnFlghts <a href="/terms" target="_blank" rel="noopener">Terms of Use</a>.</p>
+    <p>Before you continue, please agree to the BtwnFlghts <a href="/terms">Terms of Use</a>.</p>
     <p>BtwnFlghts has <strong>no tolerance for objectionable content or abusive behavior</strong>. Reviews and messages are screened, members can report and block, and accounts that break the terms are removed.</p>
     <form method="post">""" + nxt_field + """<button type="submit">I agree to the Terms of Use</button></form>
     <p class="muted">If you don&rsquo;t agree, you can <a href="/logout">log out</a> instead.</p></div>"""
@@ -3450,17 +3450,23 @@ TERMS_BODY = """<h1>Terms of Use</h1>
 </ul>
 </div>"""
 
+_PUBLIC_BACK = '<p style="margin:0 0 14px"><a href="/login">&larr; Back to BtwnFlghts</a></p>'
+
+
 @app.route("/how-it-works")
 def how_it_works():
-    return page("How BtwnFlghts Works", current_user(), HOW_IT_WORKS_BODY)
+    user = current_user()
+    return page("How BtwnFlghts Works", user, HOW_IT_WORKS_BODY if user else _PUBLIC_BACK + HOW_IT_WORKS_BODY)
 
 @app.route("/privacy")
 def privacy():
-    return page("Privacy Policy", current_user(), PRIVACY_BODY)
+    user = current_user()
+    return page("Privacy Policy", user, PRIVACY_BODY if user else _PUBLIC_BACK + PRIVACY_BODY)
 
 @app.route("/terms")
 def terms():
-    return page("Terms of Use", current_user(), TERMS_BODY)
+    user = current_user()
+    return page("Terms of Use", user, TERMS_BODY if user else _PUBLIC_BACK + TERMS_BODY)
 
 # ------------------------------------------------------- device timezone
 # The page shell sets a "tz" cookie from the device clock
