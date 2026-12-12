@@ -4064,13 +4064,21 @@ def admin():
         if not r:
             continue
         hidden = " — hidden from others" if f["c"] >= 3 else ""
+        author = next((u for u in users if u["id"] == r["user_id"]), None)
+        author_name = author["name"] if author else "Unknown"
         flagged_rows += (f"<li><strong>{esc(r['place_name'])}</strong> ({esc(r['kind'])} · "
-                         f"{esc(r['city'] or '')}) — {f['c']} report{'s' if f['c'] != 1 else ''}"
+                         f"{esc(r['city'] or '')}) by {esc(author_name)} — {f['c']} report{'s' if f['c'] != 1 else ''}"
                          f"{hidden} "
                          f'<form method="post" action="{url_for("admin_delete_review", review_id=r["id"])}" '
                          f'style="display:inline;margin-left:8px">'
                          f'<button type="submit" style="background:#7f1d1d;width:auto;padding:4px 10px" '
-                         f'onclick="return confirm(\'Delete this review?\')">Delete review</button></form></li>')
+                         f'onclick="return confirm(\'Delete this review?\')">Delete review</button></form>'
+                         + (f'<form method="post" action="{url_for("admin_remove_user", user_id=r["user_id"])}" '
+                            f'style="display:inline;margin-left:8px">'
+                            f'<button type="submit" style="background:#7f1d1d;width:auto;padding:4px 10px" '
+                            f'onclick="return confirm(\'Remove {esc(author_name)} and delete their account and all their content? This cannot be undone.\')">Remove author</button></form>'
+                            if author and r["user_id"] != user["id"] else "")
+                         + '</li>')
     attention = ""
     if flagged_rows or n_pending_requests:
         attention = (f'<div class="card"><h2>Needs attention</h2><ul>'
