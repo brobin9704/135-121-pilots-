@@ -4073,6 +4073,10 @@ def admin():
                          f'style="display:inline;margin-left:8px">'
                          f'<button type="submit" style="background:#7f1d1d;width:auto;padding:4px 10px" '
                          f'onclick="return confirm(\'Delete this review?\')">Delete review</button></form>'
+                         f'<form method="post" action="{url_for("admin_dismiss_reports", review_id=r["id"])}" '
+                         f'style="display:inline;margin-left:8px">'
+                         f'<button type="submit" style="width:auto;padding:4px 10px" '
+                         f'onclick="return confirm(\'Dismiss the report(s) and keep this review?\')">Dismiss report</button></form>'
                          + (f'<form method="post" action="{url_for("admin_remove_user", user_id=r["user_id"])}" '
                             f'style="display:inline;margin-left:8px">'
                             f'<button type="submit" style="background:#7f1d1d;width:auto;padding:4px 10px" '
@@ -4221,6 +4225,21 @@ def admin_delete_review(review_id):
     db.execute("DELETE FROM photos WHERE review_id=?", (review_id,))
     db.execute("DELETE FROM reports WHERE review_id=?", (review_id,))
     db.execute("DELETE FROM reviews WHERE id=?", (review_id,))
+    db.commit()
+    return redirect(url_for("admin"))
+
+
+@app.route("/admin/dismiss-reports/<int:review_id>", methods=["POST"])
+@login_required
+def admin_dismiss_reports(review_id):
+    """Owner judges a report unfounded: delete only the report rows.
+    The review, its photos and its author are untouched (a review hidden
+    by 3+ flags becomes visible again once its reports are gone)."""
+    user = current_user()
+    if not _is_admin(user):
+        return page("Admin", user, '<div class="card"><p class="muted">Not available.</p></div>')
+    db = get_db()
+    db.execute("DELETE FROM reports WHERE review_id=?", (review_id,))
     db.commit()
     return redirect(url_for("admin"))
 
