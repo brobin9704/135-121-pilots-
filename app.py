@@ -3450,7 +3450,7 @@ TERMS_BODY = """<h1>Terms of Use</h1>
 </ul>
 </div>"""
 
-_PUBLIC_BACK = '<p style="margin:0 0 14px"><a href="/login">&larr; Back to BtwnFlghts</a></p>'
+_PUBLIC_BACK = '<p style="margin:0 0 14px"><a href="/login" onclick="if(window.history.length>1){window.history.back();return false;}">&larr; Back</a></p>'
 
 
 @app.route("/how-it-works")
