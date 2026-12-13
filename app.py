@@ -3244,6 +3244,13 @@ def register():
             if uerr:
                 return page("Register", None, register_form(), error=uerr)
             return page("Register", None, register_form(), error="That email is already registered. Try logging in.")
+        admin_email = os.environ.get("ADMIN_EMAIL", "").strip()
+        if admin_email:
+            send_email(admin_email, "BtwnFlghts: new member registered",
+                       f"{name} just registered on BtwnFlghts.\n\n"
+                       f"Name: {name}\nEmail: {email}\nUsername: {username}\n"
+                       f"Role: {role}" + (f" ({position})" if position else "") + "\n\n"
+                       "The account is waiting on email verification.")
         if not _send_verification(db, new_id, name, email):
             return page("Register", None,
                         '<div class="card"><h2>Could not send verification email</h2>'
