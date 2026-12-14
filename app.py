@@ -190,6 +190,7 @@ SQLITE_SCHEMA = """
         airport_code TEXT NOT NULL, city TEXT NOT NULL, state TEXT, place_name TEXT, kind TEXT,
         hotel_place TEXT, restaurant_place TEXT, attraction_place TEXT,
         start_date TEXT, end_date TEXT, checked_out INTEGER NOT NULL DEFAULT 0, stale_notified_at TEXT,
+        stale_emailed_at TEXT, stale_confirmed_at TEXT,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE TABLE IF NOT EXISTS friends (
@@ -325,6 +326,7 @@ POSTGRES_SCHEMA = """
         airport_code TEXT NOT NULL, city TEXT NOT NULL, state TEXT, place_name TEXT, kind TEXT,
         hotel_place TEXT, restaurant_place TEXT, attraction_place TEXT,
         start_date TEXT, end_date TEXT, checked_out INTEGER NOT NULL DEFAULT 0, stale_notified_at TIMESTAMPTZ,
+        stale_emailed_at TIMESTAMPTZ, stale_confirmed_at TIMESTAMPTZ,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE TABLE IF NOT EXISTS friends (
@@ -493,6 +495,8 @@ def init_db():
             cur.execute("ALTER TABLE login_events DROP COLUMN IF EXISTS ip")
             cur.execute("ALTER TABLE checkins ADD COLUMN IF NOT EXISTS place_name TEXT")
             cur.execute("ALTER TABLE checkins ADD COLUMN IF NOT EXISTS stale_notified_at TIMESTAMPTZ")
+            cur.execute("ALTER TABLE checkins ADD COLUMN IF NOT EXISTS stale_emailed_at TIMESTAMPTZ")
+            cur.execute("ALTER TABLE checkins ADD COLUMN IF NOT EXISTS stale_confirmed_at TIMESTAMPTZ")
             cur.execute("ALTER TABLE checkins ADD COLUMN IF NOT EXISTS kind TEXT")
             cur.execute("ALTER TABLE checkins ADD COLUMN IF NOT EXISTS hotel_place TEXT")
             cur.execute("ALTER TABLE checkins ADD COLUMN IF NOT EXISTS restaurant_place TEXT")
@@ -4592,6 +4596,7 @@ def index():
     fmap_tag = f'<script type="application/json" id="locmap_friends_data">{fmap_json}</script>'
     body = (hero
             + '<div class="home-grid">'
+            + stale_prompt_html(db, user, checkin)
             + current_checkin_html(checkin)
             + LOCMAP_HTML
             + fmap_tag
@@ -5336,6 +5341,20 @@ def checkout_place():
                        (checkin["id"], user["id"]))
         db.commit()
         flask_flash(f"Left the {slot}.")
+    return redirect(url_for("index"))
+
+
+@app.route("/checkin/still-here", methods=["POST"])
+@login_required
+def checkin_still_here():
+    user = current_user()
+    db = get_db()
+    c = current_checkin(user["id"])
+    if c:
+        db.execute("UPDATE checkins SET stale_confirmed_at = CURRENT_TIMESTAMP "
+                   "WHERE id = ?", (c["id"],))
+        db.commit()
+        flask_flash("Got it — still in %s. Enjoy!" % (c["city"] or c["airport_code"]))
     return redirect(url_for("index"))
 
 
@@ -7010,38 +7029,117 @@ def _send_native_push(user_id, title, body, url="/"):
         return False
 
 
+def _has_push_route(db, user_id):
+    """True when the user has any push destination (browser or app)."""
+    n = db.execute("SELECT COUNT(*) AS n FROM push_subscriptions "
+                   "WHERE user_id = ?", (user_id,)).fetchone()["n"]
+    if n:
+        return True
+    n = db.execute("SELECT COUNT(*) AS n FROM native_push_tokens "
+                   "WHERE user_id = ?", (user_id,)).fetchone()["n"]
+    return bool(n)
+
+
+def _stale_age_due(checkin):
+    """Base staleness: not checked out, no end date set, started over two
+    weeks ago."""
+    if not checkin or checkin["checked_out"] or checkin["end_date"]:
+        return False
+    today = datetime.now(timezone.utc).date()
+    start = (checkin["start_date"] or str(checkin["created_at"]))[:10]
+    try:
+        start_d = date.fromisoformat(start)
+    except ValueError:
+        return False
+    return (today - start_d).days >= 14
+
+
+def _stale_recent(checkin, field):
+    """True when the given stale-check timestamp is within two weeks."""
+    v = checkin[field]
+    if not v:
+        return False
+    try:
+        d = date.fromisoformat(str(v)[:10])
+    except ValueError:
+        return False
+    return (datetime.now(timezone.utc).date() - d).days < 14
+
+
+def _stale_due(checkin, has_push):
+    """Sweep due: stale, not confirmed recently, and not push/email
+    contacted within two weeks. A push timestamp only counts as contact
+    when the user actually has a push route."""
+    if not _stale_age_due(checkin):
+        return False
+    if _stale_recent(checkin, "stale_confirmed_at"):
+        return False
+    if has_push and _stale_recent(checkin, "stale_notified_at"):
+        return False
+    if _stale_recent(checkin, "stale_emailed_at"):
+        return False
+    return True
+
+
+def stale_prompt_html(db, user, checkin):
+    """Home-page 'still there?' card for a due stale check-in."""
+    if not checkin:
+        return ""
+    if not _stale_age_due(checkin) or _stale_recent(checkin, "stale_confirmed_at"):
+        return ""
+    city = esc(checkin["city"] or checkin["airport_code"])
+    return (f'<div class="card"><h2>\U0001F4CD Still in {city}?</h2>'
+            f'<p>You\'ve been checked in there for over two weeks.</p>'
+            f'<form method="post" action="{url_for("checkin_still_here")}" '
+            f'style="display:inline"><button type="submit">Still here</button></form> '
+            f'<a href="{url_for("edit_checkin")}" class="ghost-btn">Update check-in</a></div>')
+
+
 def sweep_stale_checkins():
     """Daily CLI sweep (python app.py stale-checkin-sweep): anyone whose
-    current check-in is over two weeks old, with no end date set, gets one
-    push asking if they are still there. Once per check-in."""
+    current check-in is over two weeks old, with no end date set, gets a
+    'still there?' nudge - by push when they have push, otherwise by
+    email. 'Still here' in the app resets the two-week clock."""
     with app.app_context():
         return _sweep_stale_checkins_once()
 
 
 def _sweep_stale_checkins_once():
     db = get_db()
-    today = datetime.now(timezone.utc).date()
     user_ids = [r["user_id"] for r in db.execute(
         "SELECT DISTINCT user_id FROM checkins WHERE checked_out = 0").fetchall()]
     sent = 0
     for uid in user_ids:
         c = current_checkin(uid)
-        if not c or c["stale_notified_at"] or c["end_date"]:
+        if not c:
             continue
-        start = (c["start_date"] or str(c["created_at"]))[:10]
-        try:
-            start_d = date.fromisoformat(start)
-        except ValueError:
-            continue
-        if (today - start_d).days < 14:
+        has_push = _has_push_route(db, uid)
+        if not _stale_due(c, has_push):
             continue
         city = c["city"] or c["airport_code"]
-        _send_push(uid, "BtwnFlghts",
-                   "Still in %s? You've been checked in there for over two "
-                   "weeks - tap to confirm you're still there or update "
-                   "your check-in." % city, "/")
-        db.execute("UPDATE checkins SET stale_notified_at = CURRENT_TIMESTAMP "
-                   "WHERE id = ?", (c["id"],))
+        if has_push:
+            _send_push(uid, "BtwnFlghts",
+                       "Still in %s? You've been checked in there for over two "
+                       "weeks - tap to confirm you're still there or update "
+                       "your check-in." % city, "/")
+            db.execute("UPDATE checkins SET stale_notified_at = CURRENT_TIMESTAMP "
+                       "WHERE id = ?", (c["id"],))
+        else:
+            u = db.execute("SELECT email, name FROM users WHERE id = ?",
+                           (uid,)).fetchone()
+            if not u:
+                continue
+            first = (u["name"] or "").split()[0] if u["name"] else "there"
+            ok = send_email(
+                u["email"], "Still in %s?" % city,
+                "Hi %s,\n\nYou've been checked in in %s for over two weeks. "
+                "Still there?\n\nIf you've moved on, update your check-in so "
+                "friends see where you are now:\nhttps://btwnflghts.com/\n\n"
+                "- BtwnFlghts\nLife Happens Between Flights." % (first, city))
+            if not ok:
+                continue
+            db.execute("UPDATE checkins SET stale_emailed_at = CURRENT_TIMESTAMP "
+                       "WHERE id = ?", (c["id"],))
         db.commit()
         sent += 1
     print("stale-checkin sweep: %d notified" % sent)
