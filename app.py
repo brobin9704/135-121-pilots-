@@ -15,6 +15,7 @@ Production: gunicorn app:app  (see Dockerfile / render.yaml)
 import math
 import base64
 import concurrent.futures
+import gzip
 import io
 import json
 import os
@@ -642,6 +643,42 @@ def _no_private_page_cache(resp):
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     resp.headers["Pragma"] = "no-cache"
     resp.headers["Expires"] = "0"
+    return resp
+
+@app.after_request
+def _gzip_and_static_cache(resp):
+    # Speed (2026-12-14): pages carry the full CSS/JS inline and were served
+    # uncompressed, which made loads crawl on iPads. Compress text responses
+    # for browsers that accept gzip, and let static assets (airport data,
+    # logos, login background) sit in the browser cache for a day instead
+    # of being re-fetched on every visit.
+    if request.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "public, max-age=86400"
+    if resp.status_code != 200:
+        return resp
+    if resp.headers.get("Content-Encoding"):
+        return resp
+    if "gzip" not in (request.headers.get("Accept-Encoding") or "").lower():
+        return resp
+    ctype = resp.headers.get("Content-Type") or ""
+    if not (ctype.startswith("text/") or "json" in ctype or "javascript" in ctype):
+        return resp
+    # Static files arrive as file streams in direct-passthrough mode;
+    # switch that off so the body can be read and replaced.
+    resp.direct_passthrough = False
+    body = resp.get_data()
+    if len(body) < 1024:
+        return resp
+    packed = gzip.compress(body, compresslevel=6)
+    resp.set_data(packed)
+    resp.headers["Content-Encoding"] = "gzip"
+    resp.headers["Content-Length"] = str(len(packed))
+    vary = resp.headers.get("Vary")
+    if vary:
+        if "Accept-Encoding" not in vary:
+            resp.headers["Vary"] = vary + ", Accept-Encoding"
+    else:
+        resp.headers["Vary"] = "Accept-Encoding"
     return resp
 
 def is_current(checkin):
@@ -1527,7 +1564,7 @@ def places_at_checkin(checkin, radius_miles, kind, tail_timeout=30):
 CSS = """
 html{-webkit-text-size-adjust:100%;overflow-x:hidden;overflow-x:clip;background:#04182e}
 html.light{background:#e9f2ee}
-body{font-family:'Manrope',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:linear-gradient(168deg,#04182e 0%,#063a6b 46%,#0086E8 125%);background-attachment:fixed;color:#f2f8ff;overflow-x:hidden;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+body{font-family:'Manrope',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:linear-gradient(168deg,#04182e 0%,#063a6b 46%,#0086E8 125%);color:#f2f8ff;overflow-x:hidden;overflow-x:clip;-webkit-tap-highlight-color:transparent}
 h1,h2,h3{font-family:'Poppins','Manrope',system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 img{max-width:100%;height:auto}
 a{color:#4fc3ff}.wrap{max-width:760px;margin:0 auto;padding:16px}.wrap-wide{max-width:1080px}
@@ -1549,7 +1586,7 @@ nav a.active{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 10
 .friend-pin-count{position:absolute;top:-3px;right:-3px;z-index:2;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:#0086E8;color:#fff;border:1.5px solid #fff;font-size:10.5px;font-weight:700;display:flex;align-items:center;justify-content:center;box-sizing:border-box;box-shadow:0 1px 4px rgba(0,0,0,.4)}
 .friend-pin-label{position:absolute;top:43px;left:50%;transform:translateX(-50%);max-width:88px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:rgba(15,23,42,.85);color:#fff;font-size:10.5px;font-weight:600;line-height:1.3;padding:1px 6px;border-radius:999px;pointer-events:none;box-shadow:0 1px 4px rgba(0,0,0,.4)}
 .gm-style-iw,.leaflet-popup-content{color:#0f172a}
-.topbar{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:14px;padding:calc(10px + env(safe-area-inset-top)) 4px 10px;background:rgba(4,24,46,.72);backdrop-filter:blur(8px);border-bottom:1px solid rgba(140,200,255,.22)}
+.topbar{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:14px;padding:calc(10px + env(safe-area-inset-top)) 4px 10px;background:rgba(4,24,46,.88);border-bottom:1px solid rgba(140,200,255,.22)}
 .brand-logo{display:inline-flex;align-items:center;flex:0 0 auto;flex-direction:column;text-decoration:none}
 .brand-tag{font-family:'Poppins','Manrope',system-ui,sans-serif;font-style:italic;font-weight:400;font-size:8px;color:#ffffff;white-space:nowrap;margin-top:0;line-height:1.1;text-decoration:none}
 html.light .brand-tag{color:#0086E8}
