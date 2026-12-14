@@ -7234,9 +7234,16 @@ def push_unsubscribe():
 
 
 def _notify_message(sender, to_id, body, thread_url=None):
-    """Email the recipient about a new message (silent no-op if email is off)."""
-    to_user = get_db().execute("SELECT email, name FROM users WHERE id=?", (to_id,)).fetchone()
+    """Notify the recipient about a new message: push when they have a
+    push route, otherwise email (silent no-op if email is off)."""
+    db = get_db()
+    to_user = db.execute("SELECT email, name FROM users WHERE id=?", (to_id,)).fetchone()
     if not to_user:
+        return
+    # The push itself carries no content: the message is only visible after login.
+    _send_push(to_id, "BtwnFlghts", "You have a new message. Log in to read it.",
+               f"/messages/{sender['id']}")
+    if _has_push_route(db, to_id):
         return
     if thread_url is None:
         thread_url = request.host_url.rstrip("/") + url_for("conversation", user_id=sender["id"])
@@ -7244,10 +7251,10 @@ def _notify_message(sender, to_id, body, thread_url=None):
                f"New message from {sender['name']} on BtwnFlghts",
                f"Hi {to_user['name']},\n\n{sender['name']} sent you a message "
                f"on BtwnFlghts:\n\n\"{body[:500]}\"\n\n"
-               f"Log in at {thread_url} to reply.\n")
-    # The push itself carries no content: the message is only visible after login.
-    _send_push(to_id, "BtwnFlghts", "You have a new message. Log in to read it.",
-               f"/messages/{sender['id']}")
+               f"Log in at {thread_url} to reply.\n\n"
+               f"Tip: turn on push notifications in the app (My Profile > Push "
+               f"notifications) to get new messages instantly - and stop these "
+               f"emails.\n")
 
 
 def _notify_message_bg(sender, to_id, body, thread_url):
