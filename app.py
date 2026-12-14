@@ -3942,6 +3942,28 @@ def _traffic_stats():
         return None
     return views, unique, f"{since.strftime('%b')} {since.day}"
 
+
+def _traffic_daily():
+    """Per-day login-page (non-member) view counts for the admin dashboard,
+    from the same VPS traffic state the totals come from
+    (/opt/btwnflghts/traffic-daily.json, written by
+    btwnflghts-traffic-stats.py; the IPs stored there are SHA-256 hashes
+    and are never read here). Returns {date: views}, or {} when the file
+    is missing or unreadable."""
+    path = os.environ.get("TRAFFIC_DAILY_PATH", "/opt/btwnflghts/traffic-daily.json")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            days = (json.load(f) or {}).get("days") or {}
+        out = {}
+        for key, slot in days.items():
+            try:
+                out[date.fromisoformat(str(key))] = int((slot or {}).get("views") or 0)
+            except ValueError:
+                continue
+        return out
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
 def _to_date(value):
     """Normalize a created_at value — SQLite text 'YYYY-MM-DD HH:MM:SS' or a
     Postgres TIMESTAMPTZ datetime — to a date in the device timezone, or None."""
@@ -4040,6 +4062,31 @@ def admin():
              f'<span style="color:#4ade80">■</span> Check-ins &nbsp;'
              f'<span style="color:#facc15">■</span> Reviews</p>'
              f'<div style="display:flex;gap:4px;align-items:flex-end">{chart_cols}</div></div>')
+
+    # --- non-member login page views, per day (same 14 days as the chart) ---
+    daily_views = _traffic_daily()
+    if daily_views:
+        dv_max = max((daily_views.get(d, 0) for d in days), default=0)
+        dv_cols = ""
+        for d in days:
+            n = daily_views.get(d, 0)
+            pct = (n / dv_max * 100) if dv_max else 0
+            dv_cols += (f'<div style="flex:1;display:flex;flex-direction:column;align-items:stretch;'
+                        f'justify-content:flex-end;height:110px;min-width:0">'
+                        f'<div style="display:flex;align-items:flex-end;height:100%">'
+                        f'<div title="{d.strftime("%b %d")}: {n} views" style="flex:1;background:#f472b6;'
+                        f'height:{max(pct, 2) if n else 2}%;border-radius:3px 3px 0 0"></div></div>'
+                        f'<div class="muted" style="font-size:10px;text-align:center;margin-top:4px">'
+                        f'{d.strftime("%m/%d")}</div>'
+                        f'<div style="font-size:11px;text-align:center">{n}</div></div>')
+        dv_today = daily_views.get(today, 0)
+        dv_week = sum(n for d, n in daily_views.items() if d >= week_ago)
+        daily_card = (f'<div class="card"><h2>Non-member login page views \u2014 daily</h2>'
+                      f'<p class="muted" style="font-size:13px">{dv_today} today \u00b7 {dv_week} in the last 7 days \u00b7 '
+                      f'views of the login page by people not logged in, from the server logs</p>'
+                      f'<div style="display:flex;gap:4px;align-items:flex-end">{dv_cols}</div></div>')
+    else:
+        daily_card = ""
 
     # --- top airports by check-ins ---
     from collections import Counter
@@ -4205,7 +4252,7 @@ def admin():
     paging = (f'<p>Showing {first}–{last} of {n_logins} logins · '
               f'Page {logins_page} of {total_pages}</p>{nav}')
 
-    body = (f'<h2 style="margin:4px 0 0">Admin dashboard</h2>{stats}{chart}'
+    body = (f'<h2 style="margin:4px 0 0">Admin dashboard</h2>{stats}{chart}{daily_card}'
             f'<div style="display:flex;gap:12px;flex-wrap:wrap">'
             f'<div class="card" style="flex:1;min-width:260px"><h2>Top airports</h2><ul>{airport_rows}</ul></div>'
             f'<div class="card" style="flex:1;min-width:260px"><h2>Top-rated places</h2><ul>{place_rows}</ul></div>'
