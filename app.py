@@ -38,6 +38,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "dev-only-change-me-in-production")
+app.permanent_session_lifetime = timedelta(days=30)  # stay logged in across app closes (Bobby, 2026-12-14)
 
 # The login background photo ships as base64 (snapshot pushes are text-only);
 # decode it to the real JPEG on startup.
@@ -564,7 +565,7 @@ def init_db():
         db.close()
 
 # ---------------------------------------------------------------- helpers
-SESSION_IDLE_LIMIT = 300  # seconds of no activity before a login expires
+SESSION_IDLE_LIMIT = 30 * 24 * 3600  # 30 days of no activity before a login expires (was 300s until 2026-12-14)
 
 def current_user():
     uid = session.get("user_id")
@@ -3298,6 +3299,7 @@ def login():
                 db.execute("INSERT INTO login_events (user_id, logged_in_at) VALUES (?,?)",
                            (row["id"], now))
                 db.commit()
+            session.permanent = True
             session["user_id"] = row["id"]
             import secrets
             sid = secrets.token_urlsafe(32)
@@ -3700,6 +3702,7 @@ def verify_email(token):
     db.execute("UPDATE users SET email_verified=1 WHERE id=?", (row["user_id"],))
     db.execute("DELETE FROM email_verifications WHERE id=?", (row["id"],))
     db.commit()
+    session.permanent = True
     session["user_id"] = row["user_id"]
     sid = secrets.token_urlsafe(32)
     db.execute("INSERT INTO web_sessions (token, user_id, last_seen) VALUES (?,?,?)",
