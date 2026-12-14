@@ -3998,9 +3998,12 @@ def profile():
     return page("My Profile", user, profile_form(user) + blocked_card + admin_card)
 
 def _is_admin(user):
-    """The app owner, set via the ADMIN_EMAIL env var (kept out of the repo)."""
-    admin_email = os.environ.get("ADMIN_EMAIL", "").strip().lower()
-    return bool(admin_email) and (user["email"] or "").strip().lower() == admin_email
+    """The app owner: the account matching ADMIN_OWNER_EMAIL (kept out of
+    the repo). ADMIN_EMAIL is only the notification destination; it falls
+    back as the owner match when ADMIN_OWNER_EMAIL is unset."""
+    owner = os.environ.get("ADMIN_OWNER_EMAIL", "").strip().lower() \
+        or os.environ.get("ADMIN_EMAIL", "").strip().lower()
+    return bool(owner) and (user["email"] or "").strip().lower() == owner
 
 def _traffic_stats():
     """Login-page view totals for the admin dashboard, written by
