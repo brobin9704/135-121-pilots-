@@ -294,6 +294,15 @@ SQLITE_SCHEMA = """
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
+    CREATE TABLE IF NOT EXISTS native_push_tokens (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        platform TEXT NOT NULL,
+        token TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_native_push_user ON native_push_tokens(user_id);
 """
 
 POSTGRES_SCHEMA = """
@@ -420,6 +429,15 @@ POSTGRES_SCHEMA = """
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
+    CREATE TABLE IF NOT EXISTS native_push_tokens (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        platform TEXT NOT NULL,
+        token TEXT NOT NULL UNIQUE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_native_push_user ON native_push_tokens(user_id);
 """
 
 def _translate(sql):
@@ -2596,6 +2614,7 @@ def page(title, user, body, flash=None, error=None, chat=False):
                   f'{_menu_html(user, title)}')
         after = (f'{gmaps_bootstrap()}{MINIMAP_JS}'
                  '<script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/sw.js");}</script>'
+                 f'{NATIVE_PUSH_JS}'
                  f'{MENU_JS}'
                  f'{SOUND_JS}'
                  f'{RESULT_SEARCH_JS}'
@@ -2993,6 +3012,12 @@ var rs = document.getElementById("ring_sound"); if(rs){ rs.value = ringSound(); 
 })();</script>
 """
 
+NATIVE_PUSH_JS = """
+<script>
+(function(){ try{ if(!(window.Capacitor && Capacitor.getPlatform && Capacitor.getPlatform() !== "web" && Capacitor.Plugins && Capacitor.Plugins.PushNotifications)) return; var pn = Capacitor.Plugins.PushNotifications; pn.checkPermissions().then(function(res){ if(!(res && res.receive === "granted")) return; pn.addListener("registration", function(t){ fetch("/push/native-subscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ platform: Capacitor.getPlatform(), token: t.value }) }).catch(function(){}); }); pn.register(); }).catch(function(){}); }catch(e){} })();
+</script>
+"""
+
 PUSH_JS = """
 <script>
 function pccB64ToU8(s){ var pad = "=".repeat((4 - s.length % 4) % 4); var b64 = (s + pad).replace(/-/g, "+").replace(/_/g, "/"); var raw = window.atob(b64); var out = new Uint8Array(raw.length); for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i); return out; }
@@ -3000,9 +3025,15 @@ function pccPushStatus(t){ var el = document.getElementById("push_status"); if(e
 function pccPushButtons(on){ var e = document.getElementById("push_enable"), d = document.getElementById("push_disable"); if(e) e.style.display = on ? "none" : ""; if(d) d.style.display = on ? "" : "none"; }
 function pccIsIOS(){ return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); }
 function pccStandalone(){ return window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true; }
-function pccPushRefresh(){ var e=document.getElementById("push_enable"); if(pccIsIOS() && !pccStandalone()){ pccPushStatus("On iPhone or iPad: add this app to your Home Screen first (Share → Add to Home Screen), then open it from the Home Screen and turn notifications on there."); if(e) e.style.display="none"; var d=document.getElementById("push_disable"); if(d) d.style.display="none"; return; } if(!("serviceWorker" in navigator) || !("PushManager" in window)){ pccPushStatus(pccIsIOS() ? "Push notifications need iOS 16.4 or later." : "Push isn't supported in this browser."); if(e) e.style.display="none"; return; } navigator.serviceWorker.ready.then(function(reg){ return reg.pushManager.getSubscription(); }).then(function(sub){ pccPushStatus(sub ? "Push notifications are on for this device." : "Push notifications are off."); pccPushButtons(!!sub); }).catch(function(){ pccPushStatus("Push notifications are off."); pccPushButtons(false); }); }
-function pccPushEnable(){ if(Notification.permission === "denied"){ pccPushStatus("Notifications are blocked for this site — allow them in your browser settings, then try again."); return; } Notification.requestPermission().then(function(perm){ if(perm !== "granted"){ pccPushStatus("Notifications not allowed."); return; } return fetch("/push/vapid-public-key").then(function(r){ return r.json(); }).then(function(d){ if(!d.public_key) throw new Error("no key"); return navigator.serviceWorker.ready.then(function(reg){ return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pccB64ToU8(d.public_key) }); }); }).then(function(sub){ return fetch("/push/subscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sub.toJSON()) }).then(function(){ pccPushStatus("Push notifications are on for this device."); pccPushButtons(true); }); }); }).catch(function(){ pccPushStatus("Couldn't turn push on — try again."); }); }
-function pccPushDisable(){ navigator.serviceWorker.ready.then(function(reg){ return reg.pushManager.getSubscription(); }).then(function(sub){ if(!sub) return null; var ep = sub.endpoint; return sub.unsubscribe().then(function(){ return fetch("/push/unsubscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: ep }) }); }); }).then(function(){ pccPushStatus("Push notifications are off."); pccPushButtons(false); }).catch(function(){ pccPushStatus("Couldn't turn push off — try again."); }); }
+function pccNativePlugin(){ try{ if(window.Capacitor && Capacitor.getPlatform && Capacitor.getPlatform() !== "web" && Capacitor.Plugins && Capacitor.Plugins.PushNotifications) return Capacitor.Plugins.PushNotifications; }catch(e){} return null; }
+var _pccNativeToken = null; var _pccNativeListening = false;
+function pccNativeListen(){ if(_pccNativeListening) return; var pn = pccNativePlugin(); if(!pn) return; _pccNativeListening = true; pn.addListener("registration", function(t){ _pccNativeToken = t.value; fetch("/push/native-subscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ platform: Capacitor.getPlatform(), token: t.value }) }).catch(function(){}); }); pn.addListener("registrationError", function(){}); }
+function pccNativeRefresh(){ var pn = pccNativePlugin(); pn.checkPermissions().then(function(res){ var st = res && res.receive; if(st === "granted"){ pccNativeListen(); pn.register(); pccPushStatus("Push notifications are on for this device."); pccPushButtons(true); } else if(st === "denied"){ pccPushStatus("Notifications are blocked for BtwnFlghts — allow them in your phone's Settings, then come back here."); var e = document.getElementById("push_enable"); if(e) e.style.display = "none"; var d = document.getElementById("push_disable"); if(d) d.style.display = "none"; } else { pccPushStatus("Push notifications are off."); pccPushButtons(false); } }).catch(function(){ pccPushStatus("Push notifications are off."); pccPushButtons(false); }); }
+function pccNativeEnable(){ var pn = pccNativePlugin(); pn.requestPermissions().then(function(res){ if(res && res.receive === "granted"){ pccNativeListen(); return pn.register().then(function(){ pccPushStatus("Push notifications are on for this device."); pccPushButtons(true); }); } pccPushStatus("Notifications not allowed."); }).catch(function(){ pccPushStatus("Couldn't turn push on — try again."); }); }
+function pccNativeDisable(){ var pn = pccNativePlugin(); var tok = _pccNativeToken; pn.unregister().then(function(){ if(tok){ fetch("/push/native-unsubscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: tok }) }).catch(function(){}); } _pccNativeToken = null; pccPushStatus("Push notifications are off."); pccPushButtons(false); }).catch(function(){ pccPushStatus("Couldn't turn push off — try again."); }); }
+function pccPushRefresh(){ if(pccNativePlugin()){ pccNativeRefresh(); return; } var e=document.getElementById("push_enable"); if(pccIsIOS() && !pccStandalone()){ pccPushStatus("On iPhone or iPad: add this app to your Home Screen first (Share → Add to Home Screen), then open it from the Home Screen and turn notifications on there."); if(e) e.style.display="none"; var d=document.getElementById("push_disable"); if(d) d.style.display="none"; return; } if(!("serviceWorker" in navigator) || !("PushManager" in window)){ pccPushStatus(pccIsIOS() ? "Push notifications need iOS 16.4 or later." : "Push isn't supported in this browser."); if(e) e.style.display="none"; return; } navigator.serviceWorker.ready.then(function(reg){ return reg.pushManager.getSubscription(); }).then(function(sub){ pccPushStatus(sub ? "Push notifications are on for this device." : "Push notifications are off."); pccPushButtons(!!sub); }).catch(function(){ pccPushStatus("Push notifications are off."); pccPushButtons(false); }); }
+function pccPushEnable(){ if(pccNativePlugin()){ pccNativeEnable(); return; } if(Notification.permission === "denied"){ pccPushStatus("Notifications are blocked for this site — allow them in your browser settings, then try again."); return; } Notification.requestPermission().then(function(perm){ if(perm !== "granted"){ pccPushStatus("Notifications not allowed."); return; } return fetch("/push/vapid-public-key").then(function(r){ return r.json(); }).then(function(d){ if(!d.public_key) throw new Error("no key"); return navigator.serviceWorker.ready.then(function(reg){ return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pccB64ToU8(d.public_key) }); }); }).then(function(sub){ return fetch("/push/subscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sub.toJSON()) }).then(function(){ pccPushStatus("Push notifications are on for this device."); pccPushButtons(true); }); }); }).catch(function(){ pccPushStatus("Couldn't turn push on — try again."); }); }
+function pccPushDisable(){ if(pccNativePlugin()){ pccNativeDisable(); return; } navigator.serviceWorker.ready.then(function(reg){ return reg.pushManager.getSubscription(); }).then(function(sub){ if(!sub) return null; var ep = sub.endpoint; return sub.unsubscribe().then(function(){ return fetch("/push/unsubscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: ep }) }); }); }).then(function(){ pccPushStatus("Push notifications are off."); pccPushButtons(false); }).catch(function(){ pccPushStatus("Couldn't turn push off — try again."); }); }
 pccPushRefresh();
 </script>
 """
@@ -3431,7 +3462,7 @@ PRIVACY_BODY = """<h1>Privacy Policy</h1>
 <li>When you tap a &ldquo;near me&rdquo; search, your location at that moment is sent to the mapping and listing services that answer it — OpenStreetMap services and Yelp. BtwnFlghts never tracks or stores your movements.</li>
 <li>The &ldquo;My location&rdquo; map on Home runs on your phone only. Nothing from it is sent to or stored by the app.</li>
 <li>Emails — friend requests, nearby alerts, password resets, and message notifications — are sent through the operator&rsquo;s Yahoo mail account. A message-notification email includes the first part of the message.</li>
-<li>Push notifications go through your browser&rsquo;s push service. They carry no message content — they say &ldquo;You have a new message. Log in to read it.&rdquo;</li>
+<li>Push notifications go through your browser&rsquo;s or phone&rsquo;s push service. They carry no message content — they say &ldquo;You have a new message. Log in to read it.&rdquo;</li>
 <li>FBO details come from AirNav. Only the airport code is requested.</li>
 </ul>
 </div>
@@ -6727,7 +6758,7 @@ def _get_vapid_keys():
         return None, None
 
 
-def _send_push(user_id, title, body, url="/"):
+def _send_web_push(user_id, title, body, url="/"):
     """Send a Web Push notification to all of the user's subscribed devices.
     Never raises; prunes subscriptions the push service reports as gone."""
     try:
@@ -6765,6 +6796,254 @@ def _send_push(user_id, title, body, url="/"):
         return sent
     except Exception:
         return False
+
+
+def _send_push(user_id, title, body, url="/"):
+    """Notify the user's devices: Web Push to browsers, native push (FCM /
+    APNs) to app installs. Returns True if any channel accepted a send."""
+    web = _send_web_push(user_id, title, body, url)
+    native = _send_native_push(user_id, title, body, url)
+    return bool(web or native)
+
+
+# --- Native push (Capacitor app): FCM for Android, APNs for iOS ----------
+# Config comes from the environment so no secrets live in the repo:
+#   FCM_SA_FILE   path to the Firebase service-account JSON (Android sends)
+#   APNS_KEY_FILE path to the APNs auth key .p8 (iOS sends)
+#   APNS_KEY_ID   that key's ID from the Apple developer portal
+#   APNS_TEAM_ID  Apple team ID (default SR59T7YGT5)
+#   APNS_TOPIC    bundle ID (default com.btwnflghts.app)
+#   APNS_HOST     api.push.apple.com (default) or api.sandbox.push.apple.com
+# An unconfigured channel is skipped silently.
+
+_fcm_token_cache = {"token": None, "exp": 0}
+_apns_jwt_cache = {"jwt": None, "exp": 0}
+
+
+def _prune_native_token(db, token):
+    try:
+        db.execute("DELETE FROM native_push_tokens WHERE token=?", (token,))
+        db.commit()
+    except Exception:
+        db.rollback()
+
+
+def _fcm_access_token(sa):
+    """OAuth2 access token for the FCM HTTP v1 API, from the service
+    account's private key. Cached in memory until shortly before expiry."""
+    import time as _time, json as _json, base64 as _b64
+    import urllib.request as _u
+    now = int(_time.time())
+    if _fcm_token_cache["token"] and _fcm_token_cache["exp"] > now + 60:
+        return _fcm_token_cache["token"]
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
+    key = serialization.load_pem_private_key(sa["private_key"].encode(), password=None)
+
+    def b64(b):
+        return _b64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+    header = b64(_json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+    claim = b64(_json.dumps({"iss": sa["client_email"],
+                             "scope": "https://www.googleapis.com/auth/firebase.messaging",
+                             "aud": sa.get("token_uri", "https://oauth2.googleapis.com/token"),
+                             "iat": now, "exp": now + 3600}).encode())
+    sig = key.sign(f"{header}.{claim}".encode(), padding.PKCS1v15(), hashes.SHA256())
+    assertion = f"{header}.{claim}.{b64(sig)}"
+    data = ("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=" + assertion).encode()
+    req = _u.Request(sa.get("token_uri", "https://oauth2.googleapis.com/token"), data=data,
+                     headers={"Content-Type": "application/x-www-form-urlencoded"})
+    with _u.urlopen(req, timeout=15) as resp:
+        out = _json.loads(resp.read().decode())
+    _fcm_token_cache["token"] = out["access_token"]
+    _fcm_token_cache["exp"] = now + int(out.get("expires_in", 3600))
+    return out["access_token"]
+
+
+def _fcm_send(sa, access_token, token, title, body, url):
+    """One FCM send. Returns 'ok', 'gone' (token dead, prune it) or 'err'."""
+    import json as _json
+    import urllib.request as _u, urllib.error as _ue
+    payload = {"message": {"token": token,
+                           "notification": {"title": title, "body": body},
+                           "data": {"url": url or "/"},
+                           "android": {"priority": "HIGH"}}}
+    req = _u.Request(f"https://fcm.googleapis.com/v1/projects/{sa['project_id']}/messages:send",
+                     data=_json.dumps(payload).encode(),
+                     headers={"Authorization": "Bearer " + access_token,
+                              "Content-Type": "application/json"})
+    try:
+        with _u.urlopen(req, timeout=15) as resp:
+            return "ok" if resp.status == 200 else "err"
+    except _ue.HTTPError as ex:
+        if ex.code == 404:
+            return "gone"
+        try:
+            if "UNREGISTERED" in ex.read().decode():
+                return "gone"
+        except Exception:
+            pass
+        return "err"
+    except Exception:
+        return "err"
+
+
+def _apns_jwt():
+    """Signed APNs provider JWT (ES256), cached ~50 minutes. None when the
+    APNs key is not configured."""
+    import os as _os, time as _time, json as _json, base64 as _b64
+    now = int(_time.time())
+    if _apns_jwt_cache["jwt"] and _apns_jwt_cache["exp"] > now + 60:
+        return _apns_jwt_cache["jwt"]
+    key_file = _os.environ.get("APNS_KEY_FILE", "")
+    key_id = _os.environ.get("APNS_KEY_ID", "")
+    team_id = _os.environ.get("APNS_TEAM_ID", "SR59T7YGT5")
+    if not key_file or not key_id:
+        return None
+    with open(key_file, "r") as f:
+        pem = f.read()
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec, utils as asym_utils
+    key = serialization.load_pem_private_key(pem.encode(), password=None)
+
+    def b64(b):
+        return _b64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+    header = b64(_json.dumps({"alg": "ES256", "kid": key_id}).encode())
+    claim = b64(_json.dumps({"iss": team_id, "iat": now}).encode())
+    der = key.sign(f"{header}.{claim}".encode(), ec.ECDSA(hashes.SHA256()))
+    r, s = asym_utils.decode_dss_signature(der)
+    jwt = f"{header}.{claim}.{b64(r.to_bytes(32, 'big') + s.to_bytes(32, 'big'))}"
+    _apns_jwt_cache["jwt"] = jwt
+    _apns_jwt_cache["exp"] = now + 3000
+    return jwt
+
+
+def _apns_send(jwt, token, title, body, url):
+    """One APNs send over HTTP/2. Returns 'ok', 'gone' or 'err'."""
+    import os as _os, json as _json
+    try:
+        import httpx
+    except ImportError:
+        return "err"
+    host = _os.environ.get("APNS_HOST", "api.push.apple.com")
+    topic = _os.environ.get("APNS_TOPIC", "com.btwnflghts.app")
+    payload = {"aps": {"alert": {"title": title, "body": body}, "sound": "default"},
+               "url": url or "/"}
+    try:
+        with httpx.Client(http2=True, timeout=15) as client:
+            resp = client.post(f"https://{host}/3/device/{token}",
+                               headers={"authorization": "bearer " + jwt,
+                                        "apns-topic": topic,
+                                        "apns-push-type": "alert",
+                                        "apns-priority": "10"},
+                               content=_json.dumps(payload).encode())
+    except Exception:
+        return "err"
+    if resp.status_code == 200:
+        return "ok"
+    if resp.status_code == 410:
+        return "gone"
+    if resp.status_code == 400:
+        try:
+            if resp.json().get("reason") in ("BadDeviceToken", "DeviceTokenNotForTopic"):
+                return "gone"
+        except Exception:
+            pass
+        return "err"
+    if resp.status_code == 403:
+        _apns_jwt_cache["jwt"] = None
+        _apns_jwt_cache["exp"] = 0
+    return "err"
+
+
+def _send_native_push(user_id, title, body, url="/"):
+    """Send a native push to the user's app installs (FCM for Android,
+    APNs for iOS). Never raises; prunes tokens the services report dead."""
+    try:
+        import os as _os, json as _json
+        db = get_db()
+        rows = db.execute("SELECT platform, token FROM native_push_tokens WHERE user_id=?",
+                          (user_id,)).fetchall()
+        if not rows:
+            return False
+        sent = False
+        android = [r["token"] for r in rows if r["platform"] == "android"]
+        ios = [r["token"] for r in rows if r["platform"] == "ios"]
+        if android:
+            sa = None
+            sa_file = _os.environ.get("FCM_SA_FILE", "")
+            if sa_file:
+                try:
+                    with open(sa_file, "r") as f:
+                        sa = _json.load(f)
+                except Exception:
+                    sa = None
+            if sa:
+                try:
+                    at = _fcm_access_token(sa)
+                except Exception:
+                    at = None
+                if at:
+                    for tok in android:
+                        res = _fcm_send(sa, at, tok, title, body, url)
+                        if res == "ok":
+                            sent = True
+                        elif res == "gone":
+                            _prune_native_token(db, tok)
+        if ios:
+            try:
+                jwt = _apns_jwt()
+            except Exception:
+                jwt = None
+            if jwt:
+                for tok in ios:
+                    res = _apns_send(jwt, tok, title, body, url)
+                    if res == "ok":
+                        sent = True
+                    elif res == "gone":
+                        _prune_native_token(db, tok)
+        return sent
+    except Exception:
+        return False
+
+
+@app.route("/push/native-subscribe", methods=["POST"])
+@login_required
+def push_native_subscribe():
+    user = current_user()
+    try:
+        data = request.get_json(force=True) or {}
+    except Exception:
+        return jsonify({"error": "bad json"}), 400
+    platform = (data.get("platform") or "").strip().lower()
+    token = (data.get("token") or "").strip()
+    if platform not in ("android", "ios") or not (10 <= len(token) <= 4096):
+        return jsonify({"error": "bad token"}), 400
+    db = get_db()
+    db.execute("DELETE FROM native_push_tokens WHERE token=?", (token,))
+    db.execute("INSERT INTO native_push_tokens (user_id, platform, token) VALUES (?,?,?)",
+               (user["id"], platform, token))
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/push/native-unsubscribe", methods=["POST"])
+@login_required
+def push_native_unsubscribe():
+    user = current_user()
+    try:
+        data = request.get_json(force=True) or {}
+    except Exception:
+        data = {}
+    token = (data.get("token") or "").strip()
+    db = get_db()
+    if token:
+        db.execute("DELETE FROM native_push_tokens WHERE user_id=? AND token=?", (user["id"], token))
+    else:
+        db.execute("DELETE FROM native_push_tokens WHERE user_id=?", (user["id"],))
+    db.commit()
+    return jsonify({"ok": True})
 
 
 @app.route("/push/vapid-public-key")
