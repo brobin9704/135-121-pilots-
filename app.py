@@ -21,6 +21,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import threading
 import time
 import urllib.parse
@@ -188,7 +189,7 @@ SQLITE_SCHEMA = """
         user_id INTEGER NOT NULL REFERENCES users(id),
         airport_code TEXT NOT NULL, city TEXT NOT NULL, state TEXT, place_name TEXT, kind TEXT,
         hotel_place TEXT, restaurant_place TEXT, attraction_place TEXT,
-        start_date TEXT, end_date TEXT, checked_out INTEGER NOT NULL DEFAULT 0,
+        start_date TEXT, end_date TEXT, checked_out INTEGER NOT NULL DEFAULT 0, stale_notified_at TEXT,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE TABLE IF NOT EXISTS friends (
@@ -323,7 +324,7 @@ POSTGRES_SCHEMA = """
         user_id INTEGER NOT NULL REFERENCES users(id),
         airport_code TEXT NOT NULL, city TEXT NOT NULL, state TEXT, place_name TEXT, kind TEXT,
         hotel_place TEXT, restaurant_place TEXT, attraction_place TEXT,
-        start_date TEXT, end_date TEXT, checked_out INTEGER NOT NULL DEFAULT 0,
+        start_date TEXT, end_date TEXT, checked_out INTEGER NOT NULL DEFAULT 0, stale_notified_at TIMESTAMPTZ,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE TABLE IF NOT EXISTS friends (
@@ -491,6 +492,7 @@ def init_db():
             # Login events no longer store IP addresses.
             cur.execute("ALTER TABLE login_events DROP COLUMN IF EXISTS ip")
             cur.execute("ALTER TABLE checkins ADD COLUMN IF NOT EXISTS place_name TEXT")
+            cur.execute("ALTER TABLE checkins ADD COLUMN IF NOT EXISTS stale_notified_at TIMESTAMPTZ")
             cur.execute("ALTER TABLE checkins ADD COLUMN IF NOT EXISTS kind TEXT")
             cur.execute("ALTER TABLE checkins ADD COLUMN IF NOT EXISTS hotel_place TEXT")
             cur.execute("ALTER TABLE checkins ADD COLUMN IF NOT EXISTS restaurant_place TEXT")
@@ -7008,6 +7010,44 @@ def _send_native_push(user_id, title, body, url="/"):
         return False
 
 
+def sweep_stale_checkins():
+    """Daily CLI sweep (python app.py stale-checkin-sweep): anyone whose
+    current check-in is over two weeks old, with no end date set, gets one
+    push asking if they are still there. Once per check-in."""
+    with app.app_context():
+        return _sweep_stale_checkins_once()
+
+
+def _sweep_stale_checkins_once():
+    db = get_db()
+    today = datetime.now(timezone.utc).date()
+    user_ids = [r["user_id"] for r in db.execute(
+        "SELECT DISTINCT user_id FROM checkins WHERE checked_out = 0").fetchall()]
+    sent = 0
+    for uid in user_ids:
+        c = current_checkin(uid)
+        if not c or c["stale_notified_at"] or c["end_date"]:
+            continue
+        start = (c["start_date"] or str(c["created_at"]))[:10]
+        try:
+            start_d = date.fromisoformat(start)
+        except ValueError:
+            continue
+        if (today - start_d).days < 14:
+            continue
+        city = c["city"] or c["airport_code"]
+        _send_push(uid, "BtwnFlghts",
+                   "Still in %s? You've been checked in there for over two "
+                   "weeks - tap to confirm you're still there or update "
+                   "your check-in." % city, "/")
+        db.execute("UPDATE checkins SET stale_notified_at = CURRENT_TIMESTAMP "
+                   "WHERE id = ?", (c["id"],))
+        db.commit()
+        sent += 1
+    print("stale-checkin sweep: %d notified" % sent)
+    return sent
+
+
 @app.route("/push/native-subscribe", methods=["POST"])
 @login_required
 def push_native_subscribe():
@@ -7794,6 +7834,10 @@ def offline():
                 '<p><a href="/">Retry</a></p></div>')
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "stale-checkin-sweep":
+        init_db()
+        sweep_stale_checkins()
+        sys.exit(0)
     init_db()
     port = int(os.environ.get("PORT", "5000"))
     app.run(host="0.0.0.0", port=port)
