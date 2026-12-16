@@ -750,6 +750,34 @@ def area_matches(checkin, airport_code, city):
         return True
     return False
 
+REVIEW_AREA_RADIUS_MILES = 50
+
+def review_in_area(checkin, row):
+    """Is this review 'in the area' of the user's check-in? Yes when it
+    matches the check-in airport/city (the original rule), or when the
+    review's place is within 50 miles of the check-in airport — even if
+    the airport/city differ. Place coordinates come from the review's
+    own stored lat/lon when present, else the bundled dataset
+    coordinates of the airport the review was filed under; the check-in
+    side uses the bundled dataset coordinates of its airport. When
+    either side's coordinates can't be resolved, the original
+    airport/city match decides (same fallback as friends-nearby)."""
+    if not checkin:
+        return False
+    if area_matches(checkin, row["airport_code"], row["city"]):
+        return True
+    my_coords = AIRPORT_COORDS.get((checkin["airport_code"] or "").strip().upper())
+    if not my_coords:
+        return False
+    if row["lat"] is not None and row["lon"] is not None:
+        rlat, rlon = row["lat"], row["lon"]
+    else:
+        rc = AIRPORT_COORDS.get((row["airport_code"] or "").strip().upper())
+        if not rc:
+            return False
+        rlat, rlon = rc[0], rc[1]
+    return haversine_miles(my_coords[0], my_coords[1], rlat, rlon) <= REVIEW_AREA_RADIUS_MILES
+
 def checkin_label(c):
     """Display label for a check-in: hotel/restaurant/attraction places first, then airport · city."""
     parts = [p for p in [c["hotel_place"], c["restaurant_place"], c["attraction_place"]] if p]
@@ -779,7 +807,7 @@ def search_saved_reviews(kind, query, scope, user):
     checkin = current_checkin(user["id"]) if user else None
     if scope == "in" and checkin:
         in_results = [r for r in all_results
-                      if area_matches(checkin, r["airport_code"], r["city"])]
+                      if review_in_area(checkin, r)]
         return in_results, all_results, checkin
     # No check-in, or scope == "all": in-area view is the full list.
     return all_results, all_results, checkin
@@ -5015,10 +5043,9 @@ def area_reviews_html(db, user, checkin):
         return ""
     rev_rows = db.execute(
         """SELECT r.*, u.name AS author FROM reviews r JOIN users u ON u.id = r.user_id
-           WHERE upper(r.airport_code) = ? OR lower(r.city) = ?
-           ORDER BY r.created_at DESC, r.id DESC LIMIT 20""",
-        ((checkin["airport_code"] or "").upper(), (checkin["city"] or "").strip().lower())).fetchall()
-    rev_rows = visible_reviews(rev_rows, user)
+           ORDER BY r.created_at DESC, r.id DESC""").fetchall()
+    rev_rows = [r for r in visible_reviews(rev_rows, user)
+                if review_in_area(checkin, r)][:20]
     html = '<div class="card"><h2>✏️ Pilot reviews in this area</h2>'
     if rev_rows:
         html += (f'<p class="muted">{len(rev_rows)} reviews at '
