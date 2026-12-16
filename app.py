@@ -2610,11 +2610,12 @@ def _menu_html(user, title):
         ("friends", "👥", "Friends", url_for("friends"), pending),
         ("messages", "💬", "Messages", url_for("messages"), unread),
         ("profile", "👤", "My Profile", url_for("profile"), 0),
+        ("myreviews", "⭐", "My Reviews", url_for("my_reviews"), 0),
     ]
     active = {"Home": "home", "Check-In": "checkin", "Hotels": "hotels",
               "Restaurants": "restaurants", "Attractions": "attractions",
               "Friends": "friends", "Messages": "messages",
-              "My Profile": "profile"}.get(title, "")
+              "My Profile": "profile", "My Reviews": "myreviews"}.get(title, "")
     tiles = "".join(
         f'<a class="menu-tile{" on" if key == active else ""}" href="{href}">'
         f'<span class="mi">{icon}</span>{label}'
@@ -4085,6 +4086,39 @@ def _to_date(value):
         return date.fromisoformat(s[:10])
     except ValueError:
         return None
+
+
+@app.route("/my-reviews")
+@login_required
+def my_reviews():
+    """Every review the signed-in pilot has written, newest first. This is
+    the author's own list, so the check-in / in-area gates that scope other
+    pilots' reviews do not apply here. Cards render through review_card,
+    which already carries the owner's Edit / Delete controls."""
+    user = current_user()
+    rows = get_db().execute(
+        """SELECT r.*, u.name AS author FROM reviews r JOIN users u ON u.id = r.user_id
+           WHERE r.user_id = ? ORDER BY r.created_at DESC, r.id DESC""",
+        (user["id"],)).fetchall()
+    if not rows:
+        body = ('<div class="card"><h2>My Reviews</h2>'
+                '<p class="muted">You have not written any reviews yet. Search '
+                f'<a href="{url_for("hotels")}">Hotels</a> or '
+                f'<a href="{url_for("restaurants")}">Restaurants</a> '
+                'to find a place and share what you thought of it.</p></div>')
+        return page("My Reviews", user, body)
+    parts = ['<div class="card"><h2>My Reviews</h2>'
+             f'<p class="muted">{len(rows)} review{"s" if len(rows) != 1 else ""} '
+             'written by you.</p></div>']
+    kind_labels = {"hotel": "Hotel", "restaurant": "Restaurant",
+                   "fbo": "FBO", "attraction": "Attraction"}
+    for r in rows:
+        d = _to_date(r["created_at"])
+        when = d.strftime("%b %d, %Y") if d else ""
+        meta = " · ".join(p for p in [kind_labels.get(r["kind"], r["kind"]), when] if p)
+        parts.append(f'<p class="muted" style="margin:14px 0 4px">{esc(meta)}</p>')
+        parts.append(review_card(r, user))
+    return page("My Reviews", user, "".join(parts))
 
 
 @app.route("/admin")
