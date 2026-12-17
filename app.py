@@ -3075,7 +3075,7 @@ RESULT_SEARCH_JS = """
       var name = (cards[i].getAttribute("data-name") || "").trim().toLowerCase().replace(/\s+/g, " ");
       var hit;
       if(mode === "exact"){
-        hit = !q || name === q;
+        hit = !q || name.indexOf(q) === 0;
       } else {
         hit = true;
         for(var w = 0; w < words.length; w++){
