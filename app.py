@@ -182,6 +182,7 @@ SQLITE_SCHEMA = """
         username TEXT,
         email_verified INTEGER NOT NULL DEFAULT 1,
         position TEXT,
+        premium_friend_alert_push INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE TABLE IF NOT EXISTS checkins (
@@ -353,6 +354,7 @@ POSTGRES_SCHEMA = """
         username TEXT,
         email_verified INTEGER NOT NULL DEFAULT 1,
         position TEXT,
+        premium_friend_alert_push INTEGER NOT NULL DEFAULT 0,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE TABLE IF NOT EXISTS checkins (
@@ -582,6 +584,7 @@ def init_db():
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_accepted_at INTEGER")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_premium INTEGER NOT NULL DEFAULT 0")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_group_create INTEGER NOT NULL DEFAULT 0")
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_friend_alert_push INTEGER NOT NULL DEFAULT 0")
             # Premium used to be the single is_premium flag; carry its
             # values into the per-option column (idempotent).
             cur.execute("UPDATE users SET premium_group_create = 1 WHERE COALESCE(is_premium, 0) = 1 AND COALESCE(premium_group_create, 0) = 0")
@@ -648,6 +651,10 @@ def init_db():
             pass  # column already exists
         try:
             db.execute("ALTER TABLE users ADD COLUMN premium_group_create INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass  # column already exists
+        try:
+            db.execute("ALTER TABLE users ADD COLUMN premium_friend_alert_push INTEGER NOT NULL DEFAULT 0")
         except sqlite3.OperationalError:
             pass  # column already exists
         # Carry the old single Premium flag into the per-option column.
@@ -724,6 +731,9 @@ PREMIUM_OPTIONS = [
     {"key": "group_create", "label": "Create group messages",
      "subtext": "Start group conversations \u2014 anyone can join",
      "column": "premium_group_create"},
+    {"key": "friend_alert_push", "label": "Friend arrival push",
+     "subtext": "Friend check-in alerts as a push \u2014 email only if no push route",
+     "column": "premium_friend_alert_push"},
 ]
 PREMIUM_OPTION_KEYS = {o["key"]: o for o in PREMIUM_OPTIONS}
 
@@ -5959,11 +5969,22 @@ def board():
                     names = ", ".join(fr["name"] for fr in buds)
                     flask_flash(f"👥 {names} {'is' if len(buds) == 1 else 'are'} also checked in at {code} / {city}.")
                     for fr in buds:
+                        _fa_push = _premium_on(fr, PREMIUM_OPTION_KEYS["friend_alert_push"])
+                        if _fa_push:
+                            # Premium (Friend arrival push): the alert
+                            # arrives as a push; email is only the fallback
+                            # when the friend has no push route — the same
+                            # rule as message notifications.
+                            _send_push(fr["id"], f"{user['name']} checked in at {code} / {city}",
+                                       f"{user['name']} just checked in at {code} / {city}, where you are checked in too.", "/")
+                            if _has_push_route(db, fr["id"]):
+                                continue
                         send_email(fr["email"], f"{user['name']} checked in at {code} / {city}",
                                    f"{user['name']} just checked in at {code} / {city}, where you are checked in too.\n\n"
                                    "Open BtwnFlghts to say hi.")
-                        _send_push(fr["id"], f"{user['name']} checked in at {code} / {city}",
-                                   f"{user['name']} just checked in at {code} / {city}, where you are checked in too.", "/")
+                        if not _fa_push:
+                            _send_push(fr["id"], f"{user['name']} checked in at {code} / {city}",
+                                       f"{user['name']} just checked in at {code} / {city}, where you are checked in too.", "/")
             else:
                 flask_flash(f"Check-in saved for {start} — it will become your current check-in on that date.")
             return redirect(url_for("index"))
