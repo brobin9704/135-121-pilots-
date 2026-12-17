@@ -5982,9 +5982,6 @@ def board():
                         send_email(fr["email"], f"{user['name']} checked in at {code} / {city}",
                                    f"{user['name']} just checked in at {code} / {city}, where you are checked in too.\n\n"
                                    "Open BtwnFlghts to say hi.")
-                        if not _fa_push:
-                            _send_push(fr["id"], f"{user['name']} checked in at {code} / {city}",
-                                       f"{user['name']} just checked in at {code} / {city}, where you are checked in too.", "/")
             else:
                 flask_flash(f"Check-in saved for {start} — it will become your current check-in on that date.")
             return redirect(url_for("index"))
