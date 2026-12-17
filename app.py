@@ -4002,6 +4002,144 @@ def login_page(error=None):
       <script>var _lf=document.getElementById('login_form');var _lb=document.getElementById('login_btn');_lf.addEventListener('keydown',function(e){{if(e.key==='Enter'){{e.preventDefault();}}}});_lb.addEventListener('click',function(){{if(_lf.checkValidity()){{_lb.disabled=true;_lf.submit();}}else{{_lf.reportValidity();}}}});var _pw=document.getElementById('pw');var _pt=document.getElementById('pw_toggle');_pt.addEventListener('click',function(){{var show=_pw.type==='password';_pw.type=show?'text':'password';_pt.textContent=show?'Hide':'Show';}});</script>
       </body></html>""")
 
+# ------------------------------------------------------- public landing page
+# What a logged-out visitor sees at btwnflghts.com (rendition approved by
+# Bobby 2026-12-16): the real wordmark, the pitch, a taste of member
+# reviews, and the two front doors (register / sign in). Members never
+# see it — a signed-in visit to / goes straight to Home.
+
+# Featured member reviews on the landing page, by production review id.
+# Swap these ids to change which reviews are featured. The Hilton hotel
+# review first picked (id 105, Jake's) has no review text, so the hotel
+# slot features his Crowne Plaza review (id 15) instead.
+LANDING_FEATURED_USER_ID = 8  # Jake, the demo account (fallback source)
+LANDING_FEATURED_REVIEWS = {"hotel": 15, "restaurant": 66}
+
+_LANDING_KIND_LABELS = {"hotel": "Hotel", "restaurant": "Restaurant",
+                        "fbo": "FBO", "attraction": "Attraction"}
+
+
+def _landing_trim(text, limit=160):
+    """Review text for a landing card: whitespace-collapsed, trimmed at
+    a word boundary with an ellipsis when longer than the limit."""
+    text = " ".join((text or "").split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit].rsplit(" ", 1)[0].rstrip(",.;:")
+    return (cut or text[:limit]) + "\u2026"
+
+
+def _landing_review_card(kind):
+    """One featured-review card for the landing page, rendered from the
+    database in the app's review-card style (place name, stars, text,
+    then a 'kind · Reviewed by a member pilot' line — never a reviewer
+    name). Falls back to another 5-star demo review of the same kind
+    when the featured one is gone or has no usable text; returns an
+    empty string (card hidden) when there is nothing to show."""
+    db = get_db()
+    r = None
+    rid = LANDING_FEATURED_REVIEWS.get(kind)
+    if rid:
+        row = db.execute("SELECT * FROM reviews WHERE id = ?",
+                         (rid,)).fetchone()
+        if row and row["kind"] == kind and (row["notes"] or "").strip():
+            r = row
+    if r is None:
+        r = db.execute(
+            """SELECT * FROM reviews WHERE user_id = ? AND kind = ? AND rating = 5
+               AND TRIM(COALESCE(notes, '')) <> ''
+               ORDER BY created_at DESC, id DESC LIMIT 1""",
+            (LANDING_FEATURED_USER_ID, kind)).fetchone()
+    if r is None:
+        return ""
+    meta = _LANDING_KIND_LABELS.get(kind, kind.title())
+    city = (r["city"] or "").strip()
+    if city:
+        meta += f" \u00b7 {esc(city)}"
+    return (f'<div class="card"><strong>{esc(r["place_name"])}</strong> '
+            f'<span class="stars">{stars(r["rating"])}</span>'
+            f'<p>{esc(_landing_trim(r["notes"]))}</p>'
+            f'<div class="muted">{meta} \u00b7 Reviewed by a member pilot</div></div>')
+
+
+_LANDING_CSS = """<style>
+.ld-hero{text-align:center;padding:28px 0 2px}
+.ld-logo{display:block;width:330px;max-width:88%;height:auto;margin:0 auto}
+.ld-tagline{font-family:'Poppins','Manrope',system-ui,sans-serif;font-style:italic;font-size:16.5px;color:#fff;margin:9px 0 0}
+html.light .ld-tagline{color:#0086E8}
+.ld-head{font-size:27px;text-align:center;margin:22px 0 8px}
+.ld-pitch{text-align:center;color:#cfe3f7;font-size:16px;line-height:1.55;max-width:520px;margin:0 auto}
+html.light .ld-pitch{color:#3d5a73}
+.ld-ctas{display:flex;gap:10px;max-width:520px;margin:20px auto 0}
+.ld-cta{flex:1;text-align:center;text-decoration:none;font-weight:700;font-size:16px;border-radius:10px;padding:13px 10px;min-height:44px;box-sizing:border-box;display:flex;align-items:center;justify-content:center}
+.ld-cta-primary{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff}
+.ld-cta-secondary{background:rgba(8,42,78,.82);color:#f2f8ff;border:1px solid rgba(140,200,255,.35)}
+html.light .ld-cta-secondary{background:#fff;color:#0c2531;border-color:#cbd5e1}
+.ld-free{text-align:center;color:#a9cdec;font-size:13.5px;margin:10px 0 0}
+html.light .ld-free{color:#64748b}
+.ld-tiles{display:grid;grid-template-columns:1fr 1fr;gap:12px;max-width:640px;margin:22px auto 0}
+.ld-tile{background:rgba(6,34,64,.82);border:1px solid rgba(140,200,255,.22);border-radius:15px;padding:14px;text-align:left}
+html.light .ld-tile{background:#f4faf7;border-color:#cbd5e1;color:#0c2531}
+.ld-tile .e{font-size:24px;display:block;margin-bottom:6px}
+.ld-tile h3{font-size:15.5px;margin:0 0 4px}
+.ld-tile p{font-size:13.5px;line-height:1.5;color:#a9cdec;margin:0}
+html.light .ld-tile p{color:#64748b}
+.ld-reviews{max-width:640px;margin:26px auto 0}
+.ld-reviews h2{text-align:center;font-size:12.5px;letter-spacing:1.6px;color:#4fc3ff;margin:0 0 2px;font-family:'Manrope',system-ui,sans-serif;font-weight:700}
+html.light .ld-reviews h2{color:#0284c7}
+.ld-appstore{display:flex;background:#000;color:#fff;border:1px solid rgba(255,255,255,.4);border-radius:12px;padding:8px 20px;text-decoration:none;width:max-content;max-width:100%;margin:24px auto 2px;box-sizing:border-box}
+.ld-appstore .small{display:block;font-size:10.5px;line-height:1.15;color:#d4d4d4}
+.ld-appstore .big{display:block;font-size:19px;font-weight:700;line-height:1.2;color:#fff}
+@media(max-width:480px){.ld-ctas{flex-direction:column}.ld-head{font-size:23px}}
+</style>"""
+
+
+def landing_page():
+    """The public front door for logged-out visitors (see the section
+    comment above). Rendered through page() with no user, so it carries
+    the app's own shell, themes and footer; the <title> and the meta
+    description are then set for the public page."""
+    cards = _landing_review_card("hotel") + _landing_review_card("restaurant")
+    reviews = (f'<div class="ld-reviews"><h2>FROM MEMBER REVIEWS</h2>{cards}</div>'
+               if cards else "")
+    body = f"""{_LANDING_CSS}
+<div class="ld-hero"><img class="ld-logo logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="ld-logo logo-light-img" src="/static/logo-words-light.webp?v=4" alt="BtwnFlghts">
+<p class="ld-tagline">&ldquo;Life Happens Between Flights.&rdquo;</p></div>
+<h1 class="ld-head">The layover app for pilots &amp; crew</h1>
+<p class="ld-pitch">See where your friends are, find crew-reviewed hotels and food near your layover, and message your crew \u2014 all in one place.</p>
+<div class="ld-ctas"><a class="ld-cta ld-cta-primary" href="{url_for("register")}">Create free account</a><a class="ld-cta ld-cta-secondary" href="{url_for("login")}">Sign in</a></div>
+<p class="ld-free">Free \u00b7 Made for Part 135 &amp; 121 crews</p>
+<div class="ld-tiles">
+<div class="ld-tile"><span class="e">\U0001F4CD</span><h3>See where your friends are</h3><p>Check in and find crew in the same area, right on the map.</p></div>
+<div class="ld-tile"><span class="e">\u2B50</span><h3>Crew-reviewed spots</h3><p>Hotels, food and FBOs reviewed by pilots who've been there.</p></div>
+<div class="ld-tile"><span class="e">\U0001F4AC</span><h3>Message your crew</h3><p>No phone numbers needed \u2014 message right in the app.</p></div>
+<div class="ld-tile"><span class="e">\U0001F354</span><h3>Layover picks nearby</h3><p>The good places near your airport, not the tourist traps.</p></div>
+</div>
+{reviews}
+<a class="ld-appstore" href="https://apps.apple.com/us/app/btwnflghts/id6845087526"><span><span class="small">Download on the</span><span class="big">App Store</span></span></a>
+<img src="/landing-view.gif" alt="" width="1" height="1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">"""
+    html = page("Welcome", None, body)
+    html = html.replace("<title>Welcome - BtwnFlghts</title>",
+                        "<title>BtwnFlghts \u2014 The layover app for pilots &amp; crew</title>")
+    html = html.replace(
+        "Crew-rated hotels, restaurants, attractions and FBOs near the airport, reviewed by pilots \u2014 plus see which friends are in the area. Free, for pilots and crew.",
+        "See where your friends are, find crew-reviewed hotels and food near your layover, and message your crew \u2014 all in one place. Free, for pilots and crew.")
+    return html
+
+
+# 1x1 transparent GIF loaded only by the landing page: it puts one line
+# in the nginx access log per landing-page view, which is how the VPS
+# traffic stats count non-member arrivals for the admin dashboard (the
+# login page alone was that signal before the landing page existed).
+_LANDING_PIXEL_GIF = base64.b64decode(
+    "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+
+
+@app.route("/landing-view.gif")
+def landing_view_pixel():
+    return Response(_LANDING_PIXEL_GIF, mimetype="image/gif")
+
+
 @app.route("/logout")
 def logout():
     uid = session.get("user_id")
@@ -4145,7 +4283,8 @@ def _is_admin(user):
     return bool(owner) and (user["email"] or "").strip().lower() == owner
 
 def _traffic_stats():
-    """Login-page view totals for the admin dashboard, written by
+    """Non-member view totals for the admin dashboard (landing-page and
+    login-page views), written by
     /usr/local/bin/btwnflghts-traffic.sh on the VPS alongside the GoAccess
     report (cumulative counts from the nginx logs; no new tracking).
     Returns (views, unique_connections, since_label) or None when the
@@ -4163,7 +4302,7 @@ def _traffic_stats():
 
 
 def _traffic_daily():
-    """Per-day login-page (non-member) view counts for the admin dashboard,
+    """Per-day non-member view counts (landing page + login page) for the admin dashboard,
     from the same VPS traffic state the totals come from
     (/opt/btwnflghts/traffic-daily.json, written by
     btwnflghts-traffic-stats.py; the IPs stored there are SHA-256 hashes
@@ -4389,7 +4528,7 @@ def admin():
              f'<span style="color:#facc15">■</span> Reviews</p>'
              f'<div style="display:flex;gap:4px;align-items:flex-end">{chart_cols}</div></div>')
 
-    # --- non-member login page views, per day (same 14 days as the chart) ---
+    # --- non-member landing page views, per day (same 14 days as the chart) ---
     daily_views = _traffic_daily()
     if daily_views:
         dv_max = max((daily_views.get(d, 0) for d in days), default=0)
@@ -4407,9 +4546,9 @@ def admin():
                         f'<div style="font-size:11px;text-align:center">{n}</div></div>')
         dv_today = daily_views.get(today, 0)
         dv_week = sum(n for d, n in daily_views.items() if d >= week_ago)
-        daily_card = (f'<div class="card"><h2>Non-member login page views \u2014 daily</h2>'
+        daily_card = (f'<div class="card"><h2>Non-member landing page views \u2014 daily</h2>'
                       f'<p class="muted" style="font-size:13px">{dv_today} today \u00b7 {dv_week} in the last 7 days \u00b7 '
-                      f'views of the login page by people not logged in, from the server logs</p>'
+                      f'views of the landing and login pages by people not logged in, from the server logs</p>'
                       f'<div style="display:flex;gap:4px;align-items:flex-end">{dv_cols}</div></div>')
     else:
         daily_card = ""
@@ -4506,11 +4645,11 @@ def admin():
     if tstats:
         nm_views, nm_unique, nm_since = tstats
         nonmember = _stat("Non-member views", nm_views,
-                          f"Login page views since {nm_since} · {nm_unique} different connections. "
+                          f"Landing & login page views since {nm_since} · {nm_unique} different connections. "
                           "The front door for people not logged in.")
     else:
         nonmember = _stat("Non-member views", "—",
-                          "Login page views — the front door for people not logged in.")
+                          "Landing & login page views — the front door for people not logged in.")
 
     stats = (f'<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">'
              f'{_stat("Users", len(users), f"+{n_users_w} this week")}'
@@ -4975,9 +5114,15 @@ def profile_form(user):
     <script>document.querySelectorAll('.pw_toggle').forEach(function(b){{b.addEventListener('click',function(){{var i=b.parentElement.querySelector('input');var s=i.type==='password';i.type=s?'text':'password';b.textContent=s?'Hide':'Show';}});}});</script>"""
 
 @app.route("/")
-@login_required
 def index():
     user = current_user()
+    if not user:
+        # Logged-out visitors get the public landing page; members go
+        # straight to Home, exactly as before (the terms gate below is
+        # the one login_required used to apply here).
+        return landing_page()
+    if not _terms_accepted(user):
+        return redirect(url_for("accept_terms", next=request.path))
     db = get_db()
     checkin = current_checkin(user["id"])
     notes = get_flashed_messages()
