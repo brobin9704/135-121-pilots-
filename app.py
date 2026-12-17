@@ -6426,11 +6426,12 @@ def _gps_cache_lookup(user_id, kind, lat, lon, radius):
             results = json.loads(row["results"] or "[]")
         except (TypeError, ValueError):
             return None
-        # A cached hotel/restaurant result with no photos at all means
-        # Yelp missed its window when it was saved — don't keep serving
-        # the stripped cards; fall through to a fresh search.
-        if kind in ("hotel", "restaurant") and results and not any(r.get("image") for r in results):
-            return None
+        # Photo-less results are still served from cache: a result set
+        # with no photos (e.g. Yelp unavailable, so only OSM/Google
+        # answered) is a valid search, and the cards have a placeholder
+        # hero for places without a photo. (2026-12-17: the old rule here
+        # discarded every photo-less cache, which — with Yelp at its
+        # access limit — made all hotel/restaurant results vanish.)
         return results
     return None
 
@@ -6440,8 +6441,8 @@ def _restore_last_search(user_id, kind):
     The stored centre carries its own label ('your current location' or
     the airport), so restored results say where they are for; the stored
     airport/city keep the attach buttons pointing at the same place the
-    search itself used. A photo-less hotel/restaurant cache is stale
-    (same rule as _gps_cache_lookup) and is not restored."""
+    search itself used. Photo-less results restore too — they are valid
+    results (cards render with a placeholder hero), never discarded."""
     row = get_db().execute(
         "SELECT radius, centre, results, airport_code, city FROM search_cache WHERE user_id=? AND kind=?",
         (user_id, kind)).fetchone()
@@ -6453,8 +6454,6 @@ def _restore_last_search(user_id, kind):
     except (TypeError, ValueError):
         return None
     if not results:
-        return None
-    if kind in ("hotel", "restaurant") and not any(r.get("image") for r in results):
         return None
     place = {"airport_code": row["airport_code"] or "", "city": row["city"] or ""}
     return (centre, results, None, row["radius"], place)
