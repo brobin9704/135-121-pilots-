@@ -3059,10 +3059,14 @@ RESULT_SEARCH_JS = """
       return;
     }
     var q = box.value.trim().toLowerCase();
+    var words = q ? q.split(/\s+/) : [];
     var shown = 0;
     for(var i = 0; i < cards.length; i++){
-      var name = cards[i].getAttribute("data-name") || "";
-      var hit = !q || name.indexOf(q) === 0;
+      var name = (cards[i].getAttribute("data-name") || "").toLowerCase();
+      var hit = true;
+      for(var w = 0; w < words.length; w++){
+        if(name.indexOf(words[w]) < 0){ hit = false; break; }
+      }
       cards[i].style.display = hit ? "" : "none";
       if(hit) shown++;
     }
@@ -6520,7 +6524,7 @@ def at_location_section(kind, user):
       <input type="hidden" name="lat" id="gps_lat_{kind}">
       <input type="hidden" name="lon" id="gps_lon_{kind}"></form>
       {airport_block}
-      <div style="margin:12px 0 4px"><input type="search" id="result_search" placeholder="Search by first letter" autocomplete="off" {bar_state} style="width:100%;font-size:16px;padding:10px"></div>
+      <div style="margin:12px 0 4px"><input type="search" id="result_search" placeholder="Filter by name" autocomplete="off" {bar_state} style="width:100%;font-size:16px;padding:10px"></div>
       <p class="muted" id="result_count" style="margin:4px 0"></p>
       <p class="muted" id="result_none" style="display:none">No places match.</p>
       {empty}{manual_add}</div>
@@ -6662,7 +6666,7 @@ def _fbo_results_html(kind, data, user, with_map=True):
         map_toggle = ('<div style="margin:4px 0"><button type="button" class="map-toggle" '
                       'id="map_toggle" onclick="pccToggleMap()">Hide map</button></div>')
     search_html = ('<div class="mini-search"><input type="search" id="result_search" '
-                   'placeholder="Search by first letter" autocomplete="off"></div>'
+                   'placeholder="Filter by name" autocomplete="off"></div>'
                    '<p class="muted" id="result_count" style="margin:4px 0"></p>'
                    '<p class="muted" id="result_none" style="display:none">No places match.</p>')
     code = ((place["airport_code"] or "").strip().upper() if place else "")
