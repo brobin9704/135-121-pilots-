@@ -4107,17 +4107,90 @@ def my_reviews():
                 f'<a href="{url_for("restaurants")}">Restaurants</a> '
                 'to find a place and share what you thought of it.</p></div>')
         return page("My Reviews", user, body)
-    parts = ['<div class="card"><h2>My Reviews</h2>'
-             f'<p class="muted">{len(rows)} review{"s" if len(rows) != 1 else ""} '
-             'written by you.</p></div>']
     kind_labels = {"hotel": "Hotel", "restaurant": "Restaurant",
                    "fbo": "FBO", "attraction": "Attraction"}
+    counts = {}
+    for r in rows:
+        counts[r["kind"]] = counts.get(r["kind"], 0) + 1
+    tab_defs = [("all", "All", len(rows)),
+                ("hotel", "Hotels", counts.get("hotel", 0)),
+                ("restaurant", "Restaurants", counts.get("restaurant", 0)),
+                ("attraction", "Attractions", counts.get("attraction", 0))]
+    tabs_html = "".join(
+        f'<button type="button" class="tag mr-tab" data-filter="{k}" '
+        f'style="width:auto;cursor:pointer;min-height:40px">{esc(label)} ({n})</button>'
+        for k, label, n in tab_defs)
+    parts = ['<div class="card"><h2>My Reviews</h2>'
+             f'<p class="muted">{len(rows)} review{"s" if len(rows) != 1 else ""} '
+             'written by you.</p>'
+             '<input type="search" id="mr_search" placeholder="Search your reviews" '
+             'autocomplete="off">'
+             f'<p style="line-height:2.2;margin:2px 0">{tabs_html}</p>'
+             '<p class="muted" id="mr_count" style="margin:4px 0"></p>'
+             '<p class="muted" id="mr_none" style="display:none">No reviews match '
+             'your search. <a href="#" id="mr_reset">Show all your reviews</a></p>'
+             '</div><div id="mr_list">']
     for r in rows:
         d = _to_date(r["created_at"])
         when = d.strftime("%b %d, %Y") if d else ""
         meta = " · ".join(p for p in [kind_labels.get(r["kind"], r["kind"]), when] if p)
+        search_text = " ".join(" ".join(
+            str(r[c] or "") for c in ("place_name", "notes", "city", "airport_code")
+        ).split()).lower()
+        parts.append(f'<div class="mr-item" data-kind="{esc(r["kind"] or "")}" '
+                     f'data-search="{esc(search_text)}">')
         parts.append(f'<p class="muted" style="margin:14px 0 4px">{esc(meta)}</p>')
         parts.append(review_card(r, user))
+        parts.append('</div>')
+    parts.append('</div>')
+    parts.append("""
+<script>
+(function(){
+  var box=document.getElementById("mr_search");
+  var items=document.querySelectorAll(".mr-item");
+  var tabs=document.querySelectorAll(".mr-tab");
+  var none=document.getElementById("mr_none");
+  var count=document.getElementById("mr_count");
+  var kind="all";
+  function paintTabs(){
+    for(var i=0;i<tabs.length;i++){
+      var on=tabs[i].getAttribute("data-filter")===kind;
+      tabs[i].style.background=on?"#0369a1":"";
+      tabs[i].style.color=on?"#fff":"";
+      tabs[i].style.borderColor=on?"#0369a1":"";
+    }
+  }
+  function run(){
+    var q=box.value.trim().toLowerCase();
+    var words=q?q.split(/\\s+/):[];
+    var shown=0;
+    for(var i=0;i<items.length;i++){
+      var it=items[i];
+      var hit=kind==="all"||it.getAttribute("data-kind")===kind;
+      if(hit&&words.length){
+        var hay=it.getAttribute("data-search")||"";
+        for(var w=0;w<words.length;w++){
+          if(hay.indexOf(words[w])<0){hit=false;break;}
+        }
+      }
+      it.style.display=hit?"":"none";
+      if(hit)shown++;
+    }
+    if(none)none.style.display=shown===0?"":"none";
+    if(count)count.textContent=(q||kind!=="all")?("Showing "+shown+" of "+items.length+" reviews"):"";
+    if(window.pccInvalidateMaps)setTimeout(pccInvalidateMaps,60);
+  }
+  for(var t=0;t<tabs.length;t++){
+    tabs[t].addEventListener("click",function(){kind=this.getAttribute("data-filter")||"all";paintTabs();run();});
+  }
+  box.addEventListener("input",run);
+  var reset=document.getElementById("mr_reset");
+  if(reset)reset.addEventListener("click",function(e){e.preventDefault();box.value="";kind="all";paintTabs();run();});
+  paintTabs();
+  run();
+})();
+</script>
+""")
     return page("My Reviews", user, "".join(parts))
 
 
