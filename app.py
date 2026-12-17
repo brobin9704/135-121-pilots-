@@ -3050,6 +3050,7 @@ RESULT_SEARCH_JS = """
   if(!box) return;
   var list = document.getElementById("result_list");
   var cards = list ? list.querySelectorAll(".result-card") : [];
+  var saved = document.querySelectorAll("#saved_list .review-card");
   var count = document.getElementById("result_count");
   var none = document.getElementById("result_none");
   var mode = "contains";
@@ -3063,27 +3064,31 @@ RESULT_SEARCH_JS = """
     }
   }
   function run(){
+    var q = box.value.trim().toLowerCase().replace(/\s+/g, " ");
+    var words = q ? q.split(" ") : [];
+    function hit(el){
+      var name = (el.getAttribute("data-name") || "").trim().toLowerCase().replace(/\s+/g, " ");
+      if(mode === "exact"){
+        return !q || name.indexOf(q) === 0;
+      }
+      for(var w = 0; w < words.length; w++){
+        if(name.indexOf(words[w]) < 0) return false;
+      }
+      return true;
+    }
+    for(var s = 0; s < saved.length; s++){
+      saved[s].style.display = hit(saved[s]) ? "" : "none";
+    }
     if(!cards.length){
       if(count)count.textContent="";
       if(none)none.style.display="none";
       return;
     }
-    var q = box.value.trim().toLowerCase().replace(/\s+/g, " ");
-    var words = q ? q.split(" ") : [];
     var shown = 0;
     for(var i = 0; i < cards.length; i++){
-      var name = (cards[i].getAttribute("data-name") || "").trim().toLowerCase().replace(/\s+/g, " ");
-      var hit;
-      if(mode === "exact"){
-        hit = !q || name.indexOf(q) === 0;
-      } else {
-        hit = true;
-        for(var w = 0; w < words.length; w++){
-          if(name.indexOf(words[w]) < 0){ hit = false; break; }
-        }
-      }
-      cards[i].style.display = hit ? "" : "none";
-      if(hit) shown++;
+      var h = hit(cards[i]);
+      cards[i].style.display = h ? "" : "none";
+      if(h) shown++;
     }
     var isFbo = list && list.querySelector(".fbo-list");
     if(count) count.textContent = q ? ("Showing " + shown + " of " + cards.length + " places") : (isFbo ? "" : (cards.length + " places"));
@@ -3362,7 +3367,7 @@ def review_card(r, user):
     safety = _safety_val(r)
     safety_html = (f' <span title="Safety — how safe the pilot felt here">🛡 {safety}/5</span>'
                    if safety else "")
-    return f"""<div class="card"><a href="{loc_url}" target="_blank" rel="noopener"><strong>{esc(r['place_name'])}</strong></a> <span class="stars">{stars(r['rating'])}</span>{safety_html}
+    return f"""<div class="card review-card" data-name="{esc((r['place_name'] or '').lower())}"><a href="{loc_url}" target="_blank" rel="noopener"><strong>{esc(r['place_name'])}</strong></a> <span class="stars">{stars(r['rating'])}</span>{safety_html}
       <div class="muted">{code_html} · {esc(r['city'])} · {byline_avatar}by {esc(_author_name(r))}</div>
       {contact}{minimap}<div>{tags}</div><p>{esc(r['notes'])}</p>{photos}{own}{report}</div>"""
 
@@ -3446,7 +3451,10 @@ def saved_reviews_section(kind, user, q, scope, sort="new", tag=""):
             f'<a class="tag" href="{_qs(q=a["name"], tag="")}">{esc(_agg_chip_text(a))}</a> '
             for a in aggs)
         top_html = f'<div class="card"><h2>Top rated {label}s</h2><p style="line-height:2.2">{chips}</p></div>'
-    cards = "".join(review_card(r, user) for r in in_results) or '<p class="muted">No saved reviews match yet.</p>'
+    cards = ('<div id="saved_list">'
+             + ("".join(review_card(r, user) for r in in_results)
+                or '<p class="muted">No saved reviews match yet.</p>')
+             + '</div>')
     return f"""
       <div class="card"><h2>Search saved pilot {label} reviews</h2>
       <form method="get"><label>Search saved pilot {label} reviews</label>
