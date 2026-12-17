@@ -4075,6 +4075,8 @@ html.light .ld-pitch{color:#3d5a73}
 .ld-cta-primary{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff}
 .ld-cta-secondary{background:rgba(8,42,78,.82);color:#f2f8ff;border:1px solid rgba(140,200,255,.35)}
 html.light .ld-cta-secondary{background:#fff;color:#0c2531;border-color:#cbd5e1}
+html.light a.ld-cta-primary{color:#fff}
+html.light a.ld-cta-secondary{color:#0c2531}
 .ld-free{text-align:center;color:#a9cdec;font-size:13.5px;margin:10px 0 0}
 html.light .ld-free{color:#64748b}
 .ld-tiles{display:grid;grid-template-columns:1fr 1fr;gap:12px;max-width:640px;margin:22px auto 0}
@@ -4090,7 +4092,7 @@ html.light .ld-reviews h2{color:#0284c7}
 .ld-appstore{display:flex;background:#000;color:#fff;border:1px solid rgba(255,255,255,.4);border-radius:12px;padding:8px 20px;text-decoration:none;width:max-content;max-width:100%;margin:24px auto 2px;box-sizing:border-box}
 .ld-appstore .small{display:block;font-size:10.5px;line-height:1.15;color:#d4d4d4}
 .ld-appstore .big{display:block;font-size:19px;font-weight:700;line-height:1.2;color:#fff}
-@media(max-width:480px){.ld-ctas{flex-direction:column}.ld-head{font-size:23px}}
+@media(max-width:480px){.ld-cta{font-size:15px;padding:13px 4px}.ld-head{font-size:23px}}
 </style>"""
 
 
