@@ -567,6 +567,10 @@ def init_db():
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS position TEXT")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_accepted_at INTEGER")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_premium INTEGER NOT NULL DEFAULT 0")
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_group_create INTEGER NOT NULL DEFAULT 0")
+            # Premium used to be the single is_premium flag; carry its
+            # values into the per-option column (idempotent).
+            cur.execute("UPDATE users SET premium_group_create = 1 WHERE COALESCE(is_premium, 0) = 1 AND COALESCE(premium_group_create, 0) = 0")
             cur.execute("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS phone TEXT")
             cur.execute("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS address TEXT")
             cur.execute("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS lat REAL")
@@ -628,6 +632,12 @@ def init_db():
             db.execute("ALTER TABLE users ADD COLUMN is_premium INTEGER NOT NULL DEFAULT 0")
         except sqlite3.OperationalError:
             pass  # column already exists
+        try:
+            db.execute("ALTER TABLE users ADD COLUMN premium_group_create INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass  # column already exists
+        # Carry the old single Premium flag into the per-option column.
+        db.execute("UPDATE users SET premium_group_create = 1 WHERE COALESCE(is_premium, 0) = 1 AND COALESCE(premium_group_create, 0) = 0")
         for _col in ("phone", "address", "lat", "lon"):
             try:
                 db.execute(f"ALTER TABLE reviews ADD COLUMN {_col} {'REAL' if _col in ('lat','lon') else 'TEXT'}")
@@ -692,13 +702,31 @@ _TERMS_EXEMPT = {"accept_terms", "logout", "api_updates", "conversation_updates"
                  "photo", "profile_photo", "terms", "privacy", "how_it_works"}
 
 
-def _is_premium(user):
-    """Premium accounts (owner-chosen in /admin) may create group messages.
-    Membership in a group is never gated: anyone added can read and post."""
+# Premium options: each is a per-member switch on /admin/premium backed
+# by its own users column, so options can be granted independently. To
+# offer a new Premium feature, add an entry here, add its column in
+# init_db, and check it at the feature with _premium_on.
+PREMIUM_OPTIONS = [
+    {"key": "group_create", "label": "Create group messages",
+     "subtext": "Start group conversations \u2014 anyone can join",
+     "column": "premium_group_create"},
+]
+PREMIUM_OPTION_KEYS = {o["key"]: o for o in PREMIUM_OPTIONS}
+
+
+def _premium_on(user, option):
+    """True when this member has the given Premium option switched on."""
     try:
-        return bool(user["is_premium"])
+        return bool(user[option["column"]])
     except (KeyError, IndexError):
-        return False  # column missing (pre-migration row shape): not premium
+        return False  # column missing (pre-migration row shape): off
+
+
+def _can_create_groups(user):
+    """The Premium 'Create group messages' option gates creating group
+    messages only. Membership in a group is never gated: anyone added
+    can read and post."""
+    return _premium_on(user, PREMIUM_OPTION_KEYS["group_create"])
 
 
 def _terms_accepted(user):
@@ -4293,7 +4321,7 @@ def admin():
         return d is not None and d >= week_ago
 
     users = db.execute(
-        "SELECT id, name, email, role, airline, base, aircraft, created_at, is_premium, "
+        "SELECT id, name, email, role, airline, base, aircraft, created_at, "
         "profile_photo IS NOT NULL AS has_photo FROM users ORDER BY created_at").fetchall()
     checkins = db.execute("SELECT * FROM checkins").fetchall()
     reviews = db.execute("SELECT * FROM reviews").fetchall()
@@ -4510,15 +4538,6 @@ def admin():
                 f'<button type="submit" style="background:#7f1d1d;width:auto;padding:4px 10px" onclick="return confirm(\'Remove this profile photo?\')">'
                 f'Remove photo</button></form>')
 
-    def _premium_form(u):
-        on = bool(u["is_premium"])
-        label = "Premium: On" if on else "Premium: Off"
-        bg = "#0369a1" if on else "#475569"
-        return (f' <form method="post" action="{url_for("admin_toggle_premium", user_id=u["id"])}" '
-                f'style="display:inline;margin-left:8px">'
-                f'<button type="submit" style="background:{bg};width:auto;padding:4px 10px">'
-                f'{label}</button></form>')
-
     def _remove_user_form(uid):
         return (f' <form method="post" action="{url_for("admin_remove_user", user_id=uid)}" '
                 f'style="display:inline;margin-left:8px">'
@@ -4530,7 +4549,6 @@ def admin():
         f"({esc(u['role'] or 'pilot').title()} · {esc(u['airline'])} · {esc(u['base'])} · {esc(u['aircraft'])}) "
         f"<span class='muted'>joined {esc(_fmt_stamp(u['created_at']))}</span>"
         f"{_remove_photo_form(u['id']) if u['has_photo'] else ''}"
-        f"{_premium_form(u)}"
         f"{_remove_user_form(u['id']) if u['id'] != user['id'] else ''}</li>"
         for u in users)
 
@@ -4560,7 +4578,13 @@ def admin():
     paging = (f'<p>Showing {first}–{last} of {n_logins} logins · '
               f'Page {logins_page} of {total_pages}</p>{nav}')
 
-    body = (f'<h2 style="margin:4px 0 0">Admin dashboard</h2>{stats}{chart}{daily_card}'
+    body = (f'<h2 style="margin:4px 0 0">Admin dashboard</h2>'
+            f'<p style="margin:10px 0 0"><a href="{url_for("admin_premium")}" '
+            f'style="display:inline-block;background:#0f172a;border:1px solid #334155;'
+            f'border-radius:999px;padding:8px 18px;color:#e2e8f0;text-decoration:none;'
+            f'font-weight:700">\u2b50 Premium</a> '
+            f'<span class="muted" style="font-size:13px">Manage Premium options, member by member</span></p>'
+            f'{stats}{chart}{daily_card}'
             f'<div style="display:flex;gap:12px;flex-wrap:wrap">'
             f'<div class="card" style="flex:1;min-width:260px"><h2>Top airports</h2><ul>{airport_rows}</ul></div>'
             f'<div class="card" style="flex:1;min-width:260px"><h2>Top-rated places</h2><ul>{place_rows}</ul></div>'
@@ -4676,19 +4700,151 @@ def admin_remove_photo(user_id):
     db.commit()
     return redirect(url_for("admin"))
 
-@app.route("/admin/toggle-premium/<int:user_id>", methods=["POST"])
+@app.route("/admin/premium")
 @login_required
-def admin_toggle_premium(user_id):
-    """Owner flips a member's Premium flag. Premium gates creating group
-    messages only; being in a group is open to every member."""
+def admin_premium():
+    """Owner-only: manage Premium options member by member. Every option
+    in PREMIUM_OPTIONS is its own per-member switch backed by its own
+    users column; flipping one takes effect immediately and never
+    touches the member's other options."""
     user = current_user()
     if not _is_admin(user):
-        return page("Admin", user, '<div class="card"><p class="muted">Not available.</p></div>')
+        return page("Premium", user, '<div class="card"><p class="muted">Not available.</p></div>')
     db = get_db()
-    db.execute("UPDATE users SET is_premium = CASE WHEN COALESCE(is_premium, 0) = 0 "
+    cols = ", ".join(o["column"] for o in PREMIUM_OPTIONS)
+    members = db.execute(
+        f"SELECT id, name, username, position, {cols} FROM users ORDER BY name").fetchall()
+
+    summary_lines = ""
+    for o in PREMIUM_OPTIONS:
+        n = sum(1 for m in members if _premium_on(m, o))
+        summary_lines += (f'<p style="margin:4px 0">\u2713 <strong>{esc(o["label"])}</strong> \u2014 '
+                          f'{n} member{"s" if n != 1 else ""} ha{"ve" if n != 1 else "s"} it on</p>')
+    summary = (f'<div class="card"><h2>Premium options</h2>{summary_lines}'
+               '<p class="muted" style="margin:8px 0 0">Each new Premium feature '
+               'gets its own switch here.</p></div>')
+
+    rows = ""
+    for m in members:
+        on_count = sum(1 for o in PREMIUM_OPTIONS if _premium_on(m, o))
+        state = (f'{on_count} option{"s" if on_count != 1 else ""} on'
+                 if on_count else "All off")
+        meta = " \u00b7 ".join(x for x in [esc(m["username"] or ""),
+                                           esc(m["position"] or "")] if x)
+        switches = ""
+        for o in PREMIUM_OPTIONS:
+            on = _premium_on(m, o)
+            bg = "#0369a1" if on else "#475569"
+            switches += (
+                f'<div style="display:flex;align-items:center;gap:10px;padding:8px 0 0 58px">'
+                f'<span style="flex:1;min-width:0">'
+                f'<span style="display:block;font-weight:700">{esc(o["label"])}</span>'
+                f'<span class="muted" style="display:block;font-size:12.5px">{esc(o["subtext"])}</span></span>'
+                f'<form method="post" style="margin:0" '
+                f'action="{url_for("admin_premium_toggle", user_id=m["id"], option_key=o["key"])}">'
+                f'<button type="submit" style="background:{bg};width:auto;padding:6px 16px;'
+                f'border-radius:999px">{"On" if on else "Off"}</button></form></div>')
+        search_text = " ".join(str(x or "") for x in
+                               (m["name"], m["username"], m["position"])).lower()
+        rows += (
+            f'<div class="prem-member" id="prem-{m["id"]}" data-search="{esc(search_text)}">'
+            f'<div class="prem-head" style="display:flex;align-items:center;gap:12px;'
+            f'padding:10px 0;cursor:pointer;min-width:0">'
+            f'<span class="p-ava">{_avatar_html(m["id"], 46, lazy=True)}</span>'
+            f'<span class="p-main"><span class="p-name" style="display:block">{esc(m["name"])}</span>'
+            f'<span class="p-meta" style="display:block">{meta}</span></span>'
+            f'<span class="p-act"><span class="muted">{esc(state)}</span>'
+            f'<span class="prem-chev" style="font-size:15px">\u25b8</span></span></div>'
+            f'<div class="prem-opts" style="display:none">{switches}'
+            f'<p class="muted" style="margin:8px 0 2px 58px;font-size:12.5px">'
+            'Future Premium options appear here as their own switches.</p>'
+            '</div></div>')
+
+    body = (
+        '<style>.prem-member{border-top:1px solid rgba(120,190,255,.14)}'
+        '.prem-member:first-child{border-top:0}'
+        'html.light .prem-member{border-top-color:#e2e8f0}</style>'
+        f'<p style="margin:4px 0 8px"><a href="{url_for("admin")}">\u2190 Admin</a></p>'
+        '<div style="display:flex;align-items:center;gap:10px;margin:0 0 10px">'
+        '<h2 style="margin:0">Premium</h2>'
+        '<span class="tag" style="margin:0">Owner only</span></div>'
+        f'{summary}'
+        '<div class="card"><h2>Members</h2>'
+        '<input type="search" id="prem_search" placeholder="Search members" autocomplete="off">'
+        f'<div id="prem_list" style="margin-top:6px">{rows}</div>'
+        '<p class="muted" id="prem_none" style="display:none;margin:10px 0 0">'
+        'No members match your search.</p>'
+        '</div>'
+        '<p class="muted" style="text-align:center">Each switch takes effect '
+        'immediately, per member.</p>'
+        """
+<script>
+(function(){
+  var box=document.getElementById("prem_search");
+  var members=document.querySelectorAll(".prem-member");
+  var none=document.getElementById("prem_none");
+  function run(){
+    var q=box.value.trim().toLowerCase();
+    var words=q?q.split(/\\s+/):[];
+    var shown=0;
+    for(var i=0;i<members.length;i++){
+      var m=members[i];
+      var hay=m.getAttribute("data-search")||"";
+      var hit=true;
+      for(var w=0;w<words.length;w++){
+        if(hay.indexOf(words[w])<0){hit=false;break;}
+      }
+      m.style.display=hit?"":"none";
+      if(hit)shown++;
+    }
+    if(none)none.style.display=shown===0?"":"none";
+  }
+  box.addEventListener("input",run);
+  var heads=document.querySelectorAll(".prem-head");
+  for(var i=0;i<heads.length;i++){
+    heads[i].addEventListener("click",function(){
+      var wrap=this.parentNode;
+      var opts=wrap.querySelector(".prem-opts");
+      var chev=wrap.querySelector(".prem-chev");
+      var open=opts.style.display!=="none";
+      opts.style.display=open?"none":"";
+      if(chev)chev.textContent=open?"\u25b8":"\u25be";
+    });
+  }
+  if(location.hash.indexOf("#prem-")===0){
+    var el=document.querySelector(location.hash);
+    if(el){
+      var o=el.querySelector(".prem-opts");
+      if(o)o.style.display="";
+      var c=el.querySelector(".prem-chev");
+      if(c)c.textContent="\u25be";
+    }
+  }
+  run();
+})();
+</script>
+""")
+    return page("Premium", user, body)
+
+
+@app.route("/admin/premium/toggle/<int:user_id>/<option_key>", methods=["POST"])
+@login_required
+def admin_premium_toggle(user_id, option_key):
+    """Owner flips one Premium option for one member. The column comes
+    from the server-side PREMIUM_OPTIONS registry, never from the URL,
+    and the change takes effect immediately."""
+    user = current_user()
+    if not _is_admin(user):
+        return page("Premium", user, '<div class="card"><p class="muted">Not available.</p></div>')
+    option = PREMIUM_OPTION_KEYS.get(option_key)
+    if option is None:
+        return redirect(url_for("admin_premium"))
+    col = option["column"]
+    db = get_db()
+    db.execute(f"UPDATE users SET {col} = CASE WHEN COALESCE({col}, 0) = 0 "
                "THEN 1 ELSE 0 END WHERE id=?", (user_id,))
     db.commit()
-    return redirect(url_for("admin"))
+    return redirect(url_for("admin_premium") + f"#prem-{user_id}")
 
 
 @app.route("/admin/user/<int:user_id>")
@@ -8049,7 +8205,7 @@ def _inbox_pane_html(user, db, active_id=None, summaries=None, active_group_id=N
     items = "".join(h for _, h in entries)
     pill = f'<span class="mc-pill">{total_unread}</span>' if total_unread else ""
     new_group = (f'<a class="mc-new" href="{url_for("group_new")}">{_MC_SVG_PEOPLE}New group</a>'
-                 if _is_premium(user) else "")
+                 if _can_create_groups(user) else "")
     head = (f'<div class="mc-inbox-head"><div class="mc-title-row"><h2>Messages {pill}</h2>'
             f'<span style="display:flex;gap:8px">'
             f'{new_group}'
@@ -8583,7 +8739,7 @@ def group_new():
     members. Creating opens the new group thread. Premium accounts only:
     creating groups is the one gated action (members need no flag)."""
     user = current_user()
-    if not _is_premium(user):
+    if not _can_create_groups(user):
         return page("Messages", user,
                     '<div class="card"><h2>👥 New group message</h2>'
                     '<p class="muted">Group messaging is a Premium feature, and it is '
