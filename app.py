@@ -3052,20 +3052,35 @@ RESULT_SEARCH_JS = """
   var cards = list ? list.querySelectorAll(".result-card") : [];
   var count = document.getElementById("result_count");
   var none = document.getElementById("result_none");
+  var mode = "contains";
+  var modeBtns = document.querySelectorAll(".rs-mode");
+  function paintModes(){
+    for(var i = 0; i < modeBtns.length; i++){
+      var on = modeBtns[i].getAttribute("data-mode") === mode;
+      modeBtns[i].style.background = on ? "#0369a1" : "";
+      modeBtns[i].style.color = on ? "#fff" : "";
+      modeBtns[i].style.borderColor = on ? "#0369a1" : "";
+    }
+  }
   function run(){
     if(!cards.length){
       if(count)count.textContent="";
       if(none)none.style.display="none";
       return;
     }
-    var q = box.value.trim().toLowerCase();
-    var words = q ? q.split(/\s+/) : [];
+    var q = box.value.trim().toLowerCase().replace(/\s+/g, " ");
+    var words = q ? q.split(" ") : [];
     var shown = 0;
     for(var i = 0; i < cards.length; i++){
-      var name = (cards[i].getAttribute("data-name") || "").toLowerCase();
-      var hit = true;
-      for(var w = 0; w < words.length; w++){
-        if(name.indexOf(words[w]) < 0){ hit = false; break; }
+      var name = (cards[i].getAttribute("data-name") || "").trim().toLowerCase().replace(/\s+/g, " ");
+      var hit;
+      if(mode === "exact"){
+        hit = !q || name === q;
+      } else {
+        hit = true;
+        for(var w = 0; w < words.length; w++){
+          if(name.indexOf(words[w]) < 0){ hit = false; break; }
+        }
       }
       cards[i].style.display = hit ? "" : "none";
       if(hit) shown++;
@@ -3074,6 +3089,14 @@ RESULT_SEARCH_JS = """
     if(count) count.textContent = q ? ("Showing " + shown + " of " + cards.length + " places") : (isFbo ? "" : (cards.length + " places"));
     if(none) none.style.display = shown === 0 ? "" : "none";
   }
+  for(var b = 0; b < modeBtns.length; b++){
+    modeBtns[b].addEventListener("click", function(){
+      mode = this.getAttribute("data-mode");
+      paintModes();
+      run();
+    });
+  }
+  paintModes();
   box.addEventListener("input", run);
   run();
 })();
@@ -6525,6 +6548,7 @@ def at_location_section(kind, user):
       <input type="hidden" name="lon" id="gps_lon_{kind}"></form>
       {airport_block}
       <div style="margin:12px 0 4px"><input type="search" id="result_search" placeholder="Filter by name" autocomplete="off" {bar_state} style="width:100%;font-size:16px;padding:10px"></div>
+      <p style="line-height:2.2;margin:2px 0"><button type="button" class="tag rs-mode" data-mode="contains" style="width:auto;cursor:pointer;min-height:40px">Name contains</button> <button type="button" class="tag rs-mode" data-mode="exact" style="width:auto;cursor:pointer;min-height:40px">Exact name</button></p>
       <p class="muted" id="result_count" style="margin:4px 0"></p>
       <p class="muted" id="result_none" style="display:none">No places match.</p>
       {empty}{manual_add}</div>
@@ -6667,6 +6691,11 @@ def _fbo_results_html(kind, data, user, with_map=True):
                       'id="map_toggle" onclick="pccToggleMap()">Hide map</button></div>')
     search_html = ('<div class="mini-search"><input type="search" id="result_search" '
                    'placeholder="Filter by name" autocomplete="off"></div>'
+                   '<p style="line-height:2.2;margin:2px 0">'
+                   '<button type="button" class="tag rs-mode" data-mode="contains" '
+                   'style="width:auto;cursor:pointer;min-height:40px">Name contains</button> '
+                   '<button type="button" class="tag rs-mode" data-mode="exact" '
+                   'style="width:auto;cursor:pointer;min-height:40px">Exact name</button></p>'
                    '<p class="muted" id="result_count" style="margin:4px 0"></p>'
                    '<p class="muted" id="result_none" style="display:none">No places match.</p>')
     code = ((place["airport_code"] or "").strip().upper() if place else "")
