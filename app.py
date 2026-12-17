@@ -271,6 +271,34 @@ SQLITE_SCHEMA = """
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(sender_id, recipient_id);
+    CREATE TABLE IF NOT EXISTS group_conversations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT,
+        creator_id INTEGER NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS group_members (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        group_id INTEGER NOT NULL REFERENCES group_conversations(id),
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        UNIQUE(group_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS group_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        group_id INTEGER NOT NULL REFERENCES group_conversations(id),
+        sender_id INTEGER NOT NULL REFERENCES users(id),
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_group_messages_group ON group_messages(group_id, id);
+    CREATE INDEX IF NOT EXISTS idx_group_members_user ON group_members(user_id);
+    CREATE TABLE IF NOT EXISTS group_reads (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        group_id INTEGER NOT NULL REFERENCES group_conversations(id),
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        last_read_id INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(group_id, user_id)
+    );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (lower(username));
     CREATE TABLE IF NOT EXISTS login_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -407,6 +435,34 @@ POSTGRES_SCHEMA = """
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(sender_id, recipient_id);
+    CREATE TABLE IF NOT EXISTS group_conversations (
+        id SERIAL PRIMARY KEY,
+        name TEXT,
+        creator_id INTEGER NOT NULL REFERENCES users(id),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS group_members (
+        id SERIAL PRIMARY KEY,
+        group_id INTEGER NOT NULL REFERENCES group_conversations(id),
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        UNIQUE(group_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS group_messages (
+        id SERIAL PRIMARY KEY,
+        group_id INTEGER NOT NULL REFERENCES group_conversations(id),
+        sender_id INTEGER NOT NULL REFERENCES users(id),
+        body TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_group_messages_group ON group_messages(group_id, id);
+    CREATE INDEX IF NOT EXISTS idx_group_members_user ON group_members(user_id);
+    CREATE TABLE IF NOT EXISTS group_reads (
+        id SERIAL PRIMARY KEY,
+        group_id INTEGER NOT NULL REFERENCES group_conversations(id),
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        last_read_id INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(group_id, user_id)
+    );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (lower(username));
     CREATE TABLE IF NOT EXISTS login_events (
         id SERIAL PRIMARY KEY,
@@ -510,6 +566,7 @@ def init_db():
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified INTEGER NOT NULL DEFAULT 1")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS position TEXT")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_accepted_at INTEGER")
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_premium INTEGER NOT NULL DEFAULT 0")
             cur.execute("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS phone TEXT")
             cur.execute("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS address TEXT")
             cur.execute("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS lat REAL")
@@ -565,6 +622,10 @@ def init_db():
                 pass  # column already exists
         try:
             db.execute("ALTER TABLE users ADD COLUMN terms_accepted_at INTEGER")
+        except sqlite3.OperationalError:
+            pass  # column already exists
+        try:
+            db.execute("ALTER TABLE users ADD COLUMN is_premium INTEGER NOT NULL DEFAULT 0")
         except sqlite3.OperationalError:
             pass  # column already exists
         for _col in ("phone", "address", "lat", "lon"):
@@ -626,8 +687,18 @@ def _safe_next():
 # current Terms of Use: the acceptance page itself, signing out, and the
 # background feeds the open app polls (they return JSON, not pages).
 _TERMS_EXEMPT = {"accept_terms", "logout", "api_updates", "conversation_updates",
+                 "group_conversation_updates",
                  "push_vapid_key", "push_subscribe", "push_unsubscribe",
                  "photo", "profile_photo", "terms", "privacy", "how_it_works"}
+
+
+def _is_premium(user):
+    """Premium accounts (owner-chosen in /admin) may create group messages.
+    Membership in a group is never gated: anyone added can read and post."""
+    try:
+        return bool(user["is_premium"])
+    except (KeyError, IndexError):
+        return False  # column missing (pre-migration row shape): not premium
 
 
 def _terms_accepted(user):
@@ -1860,6 +1931,7 @@ input:disabled{opacity:.55}
 .mc-meta{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:#a9cdec;margin:0 0 10px}
 .mc-meta.mine{justify-content:flex-end}
 .mc-meta.theirs{margin-left:40px}
+.mc-sender{font-size:12px;font-weight:700;color:#a9cdec;margin:0 0 2px 40px}
 .mc-read{color:#4fc3ff;font-weight:700}
 .mc-sending{color:#a9cdec}
 .mc-failed{color:#f87171;font-weight:700;cursor:pointer}
@@ -2012,6 +2084,7 @@ html.light .mc-ava-ph{background:#e0f2fe}
 html.light .mc-day span{background:#e2e8f0;color:#475569}
 html.light .mc-bubble.theirs{background:#e9eff6;color:#12293f}
 html.light .mc-read{color:#0284c7}
+html.light .mc-sender{color:#64748b}
 html.light .mc-failed{color:#dc2626}
 html.light .mc-composer{border-top-color:#e2e8f0}
 html.light .mc-composer textarea{background:#fff;color:#0c2531;border-color:#cbd5e1}
@@ -2591,7 +2664,7 @@ def _menu_html(user, title):
         db = get_db()
         unread = db.execute(
             "SELECT COUNT(*) AS n FROM messages WHERE recipient_id = ? AND is_read = 0",
-            (user["id"],)).fetchone()["n"]
+            (user["id"],)).fetchone()["n"] + _group_unread_count(user["id"])
     except Exception:
         unread = 0
     try:
@@ -3933,6 +4006,13 @@ def profile():
         db.execute("DELETE FROM checkins WHERE user_id=?", (uid,))
         db.execute("DELETE FROM friends WHERE user_id=? OR friend_id=?", (uid, uid))
         db.execute("DELETE FROM friend_requests WHERE from_user_id=? OR to_user_id=?", (uid, uid))
+        db.execute("DELETE FROM group_reads WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM group_messages WHERE sender_id=?", (uid,))
+        db.execute("DELETE FROM group_members WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM group_messages WHERE group_id IN (SELECT id FROM group_conversations WHERE creator_id=?)", (uid,))
+        db.execute("DELETE FROM group_members WHERE group_id IN (SELECT id FROM group_conversations WHERE creator_id=?)", (uid,))
+        db.execute("DELETE FROM group_reads WHERE group_id IN (SELECT id FROM group_conversations WHERE creator_id=?)", (uid,))
+        db.execute("DELETE FROM group_conversations WHERE creator_id=?", (uid,))
         db.execute("DELETE FROM messages WHERE sender_id=? OR recipient_id=?", (uid, uid))
         db.execute("DELETE FROM blocks WHERE blocker_id=? OR blocked_id=?", (uid, uid))
         db.execute("DELETE FROM search_cache WHERE user_id=?", (uid,))
@@ -4211,7 +4291,7 @@ def admin():
         return d is not None and d >= week_ago
 
     users = db.execute(
-        "SELECT id, name, email, role, airline, base, aircraft, created_at, "
+        "SELECT id, name, email, role, airline, base, aircraft, created_at, is_premium, "
         "profile_photo IS NOT NULL AS has_photo FROM users ORDER BY created_at").fetchall()
     checkins = db.execute("SELECT * FROM checkins").fetchall()
     reviews = db.execute("SELECT * FROM reviews").fetchall()
@@ -4428,6 +4508,15 @@ def admin():
                 f'<button type="submit" style="background:#7f1d1d;width:auto;padding:4px 10px" onclick="return confirm(\'Remove this profile photo?\')">'
                 f'Remove photo</button></form>')
 
+    def _premium_form(u):
+        on = bool(u["is_premium"])
+        label = "Premium: On" if on else "Premium: Off"
+        bg = "#0369a1" if on else "#475569"
+        return (f' <form method="post" action="{url_for("admin_toggle_premium", user_id=u["id"])}" '
+                f'style="display:inline;margin-left:8px">'
+                f'<button type="submit" style="background:{bg};width:auto;padding:4px 10px">'
+                f'{label}</button></form>')
+
     def _remove_user_form(uid):
         return (f' <form method="post" action="{url_for("admin_remove_user", user_id=uid)}" '
                 f'style="display:inline;margin-left:8px">'
@@ -4439,6 +4528,7 @@ def admin():
         f"({esc(u['role'] or 'pilot').title()} · {esc(u['airline'])} · {esc(u['base'])} · {esc(u['aircraft'])}) "
         f"<span class='muted'>joined {esc(_fmt_stamp(u['created_at']))}</span>"
         f"{_remove_photo_form(u['id']) if u['has_photo'] else ''}"
+        f"{_premium_form(u)}"
         f"{_remove_user_form(u['id']) if u['id'] != user['id'] else ''}</li>"
         for u in users)
 
@@ -4531,6 +4621,13 @@ def admin_remove_user(user_id):
     db.execute("DELETE FROM checkins WHERE user_id=?", (uid,))
     db.execute("DELETE FROM friends WHERE user_id=? OR friend_id=?", (uid, uid))
     db.execute("DELETE FROM friend_requests WHERE from_user_id=? OR to_user_id=?", (uid, uid))
+    db.execute("DELETE FROM group_reads WHERE user_id=?", (uid,))
+    db.execute("DELETE FROM group_messages WHERE sender_id=?", (uid,))
+    db.execute("DELETE FROM group_members WHERE user_id=?", (uid,))
+    db.execute("DELETE FROM group_messages WHERE group_id IN (SELECT id FROM group_conversations WHERE creator_id=?)", (uid,))
+    db.execute("DELETE FROM group_members WHERE group_id IN (SELECT id FROM group_conversations WHERE creator_id=?)", (uid,))
+    db.execute("DELETE FROM group_reads WHERE group_id IN (SELECT id FROM group_conversations WHERE creator_id=?)", (uid,))
+    db.execute("DELETE FROM group_conversations WHERE creator_id=?", (uid,))
     db.execute("DELETE FROM messages WHERE sender_id=? OR recipient_id=?", (uid, uid))
     db.execute("DELETE FROM blocks WHERE blocker_id=? OR blocked_id=?", (uid, uid))
     db.execute("DELETE FROM search_cache WHERE user_id=?", (uid,))
@@ -4576,6 +4673,21 @@ def admin_remove_photo(user_id):
     db.execute("UPDATE users SET profile_photo=NULL, photo_ver=photo_ver+1 WHERE id=?", (user_id,))
     db.commit()
     return redirect(url_for("admin"))
+
+@app.route("/admin/toggle-premium/<int:user_id>", methods=["POST"])
+@login_required
+def admin_toggle_premium(user_id):
+    """Owner flips a member's Premium flag. Premium gates creating group
+    messages only; being in a group is open to every member."""
+    user = current_user()
+    if not _is_admin(user):
+        return page("Admin", user, '<div class="card"><p class="muted">Not available.</p></div>')
+    db = get_db()
+    db.execute("UPDATE users SET is_premium = CASE WHEN COALESCE(is_premium, 0) = 0 "
+               "THEN 1 ELSE 0 END WHERE id=?", (user_id,))
+    db.commit()
+    return redirect(url_for("admin"))
+
 
 @app.route("/admin/user/<int:user_id>")
 @login_required
@@ -4714,7 +4826,7 @@ def index():
     try:
         _unread = db.execute(
             "SELECT COUNT(*) AS n FROM messages WHERE recipient_id = ? AND is_read = 0",
-            (user["id"],)).fetchone()["n"]
+            (user["id"],)).fetchone()["n"] + _group_unread_count(user["id"])
     except Exception:
         _unread = 0
     first = esc(user["name"].split()[0]) if user["name"] else ""
@@ -4982,15 +5094,31 @@ def api_updates():
                     "airport": r["airport_code"], "city": r["city"]}
                    for r in rows if is_current(r) and area_matches(checkin, r["airport_code"], r["city"])]
     unread = db.execute("SELECT COUNT(*) AS n FROM messages WHERE recipient_id = ? AND is_read = 0",
-                        (user["id"],)).fetchone()["n"]
+                        (user["id"],)).fetchone()["n"] + _group_unread_count(user["id"])
     latest = db.execute(
-        """SELECT u.id AS sender_id, u.name FROM messages m JOIN users u ON u.id = m.sender_id
+        """SELECT u.id AS sender_id, u.name, m.id AS mid, m.created_at FROM messages m JOIN users u ON u.id = m.sender_id
            WHERE m.recipient_id = ? AND m.is_read = 0 ORDER BY m.created_at DESC, m.id DESC LIMIT 1""",
         (user["id"],)).fetchone()
+    latest_from = latest["name"] if latest else None
+    latest_from_id = latest["sender_id"] if latest else None
+    glatest = db.execute(
+        """SELECT u.id AS sender_id, u.name, gm.group_id, gm.id AS mid, gm.created_at
+           FROM group_messages gm JOIN users u ON u.id = gm.sender_id
+           JOIN group_members gmb ON gmb.group_id = gm.group_id AND gmb.user_id = ?
+           LEFT JOIN group_reads gr ON gr.group_id = gm.group_id AND gr.user_id = ?
+           WHERE gm.sender_id != ? AND gm.id > COALESCE(gr.last_read_id, 0)
+           ORDER BY gm.created_at DESC, gm.id DESC LIMIT 1""",
+        (user["id"], user["id"], user["id"])).fetchone()
+    if glatest and (not latest or (glatest["created_at"], glatest["mid"]) >= (latest["created_at"], latest["mid"])):
+        # The newest unread is a group message: name the sender, and point
+        # the tap-through at the group thread (the poller builds
+        # "/messages/" + latest_from_id).
+        latest_from = glatest["name"]
+        latest_from_id = f"group/{glatest['group_id']}"
     return jsonify({"checkin_id": checkin["id"] if checkin else None,
                     "friends": friends, "unread": unread,
-                    "latest_from": latest["name"] if latest else None,
-                    "latest_from_id": latest["sender_id"] if latest else None})
+                    "latest_from": latest_from,
+                    "latest_from_id": latest_from_id})
 
 def _slot_checkout_form(slot, label):
     """Small form that checks the user out of one place (hotel or restaurant)."""
@@ -6865,6 +6993,85 @@ def _conversation_summaries(user_id):
     return out
 
 
+def _group_unread_count(user_id):
+    """Unread group messages for a member across all their groups:
+    messages from other members past the member's read marker."""
+    return get_db().execute(
+        "SELECT COUNT(*) AS n FROM group_messages gm "
+        "JOIN group_members gmb ON gmb.group_id = gm.group_id AND gmb.user_id = ? "
+        "LEFT JOIN group_reads gr ON gr.group_id = gm.group_id AND gr.user_id = ? "
+        "WHERE gm.sender_id != ? AND gm.id > COALESCE(gr.last_read_id, 0)",
+        (user_id, user_id, user_id)).fetchone()["n"]
+
+
+def _group_title(db, group, viewer_id):
+    """Display title for a group: its name when one was given, otherwise
+    the first names of the other members ('Alex, Maya, Chris')."""
+    name = (group["name"] or "").strip()
+    if name:
+        return name
+    rows = db.execute(
+        "SELECT u.name FROM group_members gm JOIN users u ON u.id = gm.user_id "
+        "WHERE gm.group_id = ? AND gm.user_id != ? ORDER BY u.name",
+        (group["id"], viewer_id)).fetchall()
+    firsts = [(r["name"] or "").split()[0] for r in rows if (r["name"] or "").split()]
+    if not firsts:
+        return "Group message"
+    if len(firsts) > 3:
+        return ", ".join(firsts[:3]) + f" +{len(firsts) - 3}"
+    return ", ".join(firsts)
+
+
+def _group_summaries(user_id):
+    """[{group, group_id, title, member_count, latest, unread}] for every
+    group the user belongs to, newest activity first — the group half of
+    the inbox, shaped to sit alongside _conversation_summaries."""
+    db = get_db()
+    grows = db.execute(
+        "SELECT g.* FROM group_conversations g "
+        "JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = ?",
+        (user_id,)).fetchall()
+    out = []
+    for g in grows:
+        latest = db.execute(
+            "SELECT gm.*, u.name AS sender_name FROM group_messages gm "
+            "JOIN users u ON u.id = gm.sender_id WHERE gm.group_id = ? "
+            "ORDER BY gm.id DESC LIMIT 1", (g["id"],)).fetchone()
+        unread = db.execute(
+            "SELECT COUNT(*) AS n FROM group_messages gm "
+            "LEFT JOIN group_reads gr ON gr.group_id = gm.group_id AND gr.user_id = ? "
+            "WHERE gm.group_id = ? AND gm.sender_id != ? "
+            "AND gm.id > COALESCE(gr.last_read_id, 0)",
+            (user_id, g["id"], user_id)).fetchone()["n"]
+        count = db.execute(
+            "SELECT COUNT(*) AS n FROM group_members WHERE group_id = ?",
+            (g["id"],)).fetchone()["n"]
+        out.append({"group": g, "group_id": g["id"],
+                    "title": _group_title(db, g, user_id),
+                    "member_count": count, "latest": latest, "unread": unread})
+    out.sort(key=lambda s: ((s["latest"]["created_at"], s["latest"]["id"]) if s["latest"]
+                            else (s["group"]["created_at"], 0)), reverse=True)
+    return out
+
+
+def _mark_group_read(db, user_id, group_id):
+    """Advance the member's read marker to the group's newest message."""
+    row = db.execute("SELECT MAX(id) AS mid FROM group_messages WHERE group_id = ?",
+                     (group_id,)).fetchone()
+    mid = (row["mid"] or 0) if row else 0
+    existing = db.execute(
+        "SELECT last_read_id FROM group_reads WHERE group_id = ? AND user_id = ?",
+        (group_id, user_id)).fetchone()
+    if existing:
+        if mid > existing["last_read_id"]:
+            db.execute("UPDATE group_reads SET last_read_id = ? "
+                       "WHERE group_id = ? AND user_id = ?", (mid, group_id, user_id))
+    else:
+        db.execute("INSERT INTO group_reads (group_id, user_id, last_read_id) "
+                   "VALUES (?,?,?)", (group_id, user_id, mid))
+    db.commit()
+
+
 def _current_checkins_map(user_ids):
     """{user_id: current checkin row or None} for many users in one
     query — same pick as current_checkin() per user (newest first, the
@@ -7408,6 +7615,45 @@ def _notify_message_bg(sender, to_id, body, thread_url):
     threading.Thread(target=_run, daemon=True).start()
 
 
+def _notify_group_message(sender, group, body, thread_url):
+    """Notify every other member of a group about a new message: push
+    when they have a push route, otherwise the message email — the same
+    rule as _notify_message, fanned out. The sender is never notified,
+    and the push itself carries no content."""
+    db = get_db()
+    rows = db.execute(
+        "SELECT u.id, u.name, u.email FROM group_members gm "
+        "JOIN users u ON u.id = gm.user_id "
+        "WHERE gm.group_id = ? AND gm.user_id != ?",
+        (group["id"], sender["id"])).fetchall()
+    path = f"/messages/group/{group['id']}"
+    for to_user in rows:
+        _send_push(to_user["id"], "BtwnFlghts",
+                   "You have a new message. Log in to read it.", path)
+        if _has_push_route(db, to_user["id"]):
+            continue
+        title = _group_title(db, group, to_user["id"])
+        send_email(to_user["email"],
+                   f"New message from {sender['name']} in {title} on BtwnFlghts",
+                   f"Hi {to_user['name']},\n\n{sender['name']} sent a message in "
+                   f"the group \u201c{title}\u201d on BtwnFlghts:\n\n\"{body[:500]}\"\n\n"
+                   f"Log in at {thread_url} to reply.\n\n"
+                   f"Tip: turn on push notifications in the app (My Profile > Push "
+                   f"notifications) to get new messages instantly - and stop these "
+                   f"emails.\n")
+
+
+def _notify_group_message_bg(sender, group, body, thread_url):
+    """_notify_group_message off the request path (see _notify_message_bg)."""
+    def _run():
+        with app.app_context():
+            try:
+                _notify_group_message(sender, group, body, thread_url)
+            except Exception:
+                pass
+    threading.Thread(target=_run, daemon=True).start()
+
+
 @app.route("/messages", methods=["GET", "POST"])
 @login_required
 def messages():
@@ -7442,6 +7688,7 @@ _MC_SVG_SEARCH = ('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14
 _MC_SVG_PENCIL = ('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zM20.7 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>')
 _MC_SVG_CHEV = ('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>')
 _MC_SVG_PLANE = ('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>')
+_MC_SVG_PEOPLE = ('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>')
 
 MC_INBOX_JS = """
 <script>(function(){
@@ -7690,16 +7937,18 @@ def _loc_segments(same, theirs, meta_parts):
     return " · ".join(segs)
 
 
-def _inbox_pane_html(user, db, active_id=None, summaries=None):
+def _inbox_pane_html(user, db, active_id=None, summaries=None, active_group_id=None):
     """Left pane of the Messages shell: title + total unread, search, rows."""
     if summaries is None:
         summaries = _conversation_summaries(user["id"])
-    total_unread = sum(s["unread"] for s in summaries)
+    groups = _group_summaries(user["id"])
+    total_unread = (sum(s["unread"] for s in summaries)
+                    + sum(g["unread"] for g in groups))
     people = {u["id"]: u for u in db.execute(
         "SELECT id, name, airline, base, aircraft FROM users").fetchall()}
     cmap = _current_checkins_map([user["id"]] + [s["other_id"] for s in summaries])
     mine_c = cmap.get(user["id"])
-    items = ""
+    entries = []
     for s in summaries:
         oid = s["other_id"]
         o = people.get(oid)
@@ -7718,7 +7967,7 @@ def _inbox_pane_html(user, db, active_id=None, summaries=None):
                     area_matches(theirs, mine_c["airport_code"], mine_c["city"]))
         dot = '<span class="mc-dot"></span>' if theirs else ""
         meta = _loc_segments(same, theirs, [o["airline"], o["base"], o["aircraft"]] if o else [])
-        items += (
+        entries.append(((latest["created_at"], latest["id"]), (
             f'<a class="mc-conv{acls}" href="{url_for("conversation", user_id=oid)}" '
             f'data-name="{esc(name.lower())}">'
             f'<span class="mc-ava">{_avatar_html(oid, 50)}{dot}</span>'
@@ -7726,16 +7975,50 @@ def _inbox_pane_html(user, db, active_id=None, summaries=None):
             f'<span class="mc-time{ucls}">{esc(_msg_list_time(dt))}</span></span>'
             f'<span class="mc-sub">{meta}</span>'
             f'<span class="mc-sniprow"><span class="mc-snip{ucls}">{esc(snip)}</span>{badge}</span>'
-            f'</span></a>')
+            f'</span></a>')))
+    for gs in groups:
+        glatest = gs["latest"]
+        if glatest:
+            gdt = _msg_dt(glatest["created_at"])
+            gtstr = _msg_list_time(gdt)
+            if glatest["sender_id"] == user["id"]:
+                gsnip = "You: " + (glatest["body"] or "")
+            else:
+                gsnip = f"{(glatest['sender_name'] or '').split()[0]}: {glatest['body'] or ''}"
+            gkey = (glatest["created_at"], glatest["id"])
+        else:
+            gtstr = ""
+            gsnip = "No messages yet"
+            gkey = (gs["group"]["created_at"], 0)
+        gunread = gs["unread"]
+        gucls = " unread" if gunread else ""
+        gbadge = f'<span class="mc-badge">{gunread}</span>' if gunread else ""
+        gacls = " active" if active_group_id == gs["group_id"] else ""
+        gmeta = f"👥 Group · {gs['member_count']} people"
+        entries.append((gkey, (
+            f'<a class="mc-conv{gacls}" href="{url_for("group_conversation", group_id=gs["group_id"])}" '
+            f'data-name="{esc(gs["title"].lower())}">'
+            f'<span class="mc-ava"><span class="mc-ava-ph" style="width:50px;height:50px;font-size:22px">👥</span></span>'
+            f'<span class="mc-main"><span class="mc-top"><span class="mc-name">{esc(gs["title"])}</span>'
+            f'<span class="mc-time{gucls}">{esc(gtstr)}</span></span>'
+            f'<span class="mc-sub">{esc(gmeta)}</span>'
+            f'<span class="mc-sniprow"><span class="mc-snip{gucls}">{esc(gsnip)}</span>{gbadge}</span>'
+            f'</span></a>')))
+    entries.sort(key=lambda e: e[0], reverse=True)
+    items = "".join(h for _, h in entries)
     pill = f'<span class="mc-pill">{total_unread}</span>' if total_unread else ""
+    new_group = (f'<a class="mc-new" href="{url_for("group_new")}">{_MC_SVG_PEOPLE}New group</a>'
+                 if _is_premium(user) else "")
     head = (f'<div class="mc-inbox-head"><div class="mc-title-row"><h2>Messages {pill}</h2>'
-            f'<a class="mc-new" href="{url_for("messages")}#message-new">{_MC_SVG_PENCIL}New</a></div>'
+            f'<span style="display:flex;gap:8px">'
+            f'{new_group}'
+            f'<a class="mc-new" href="{url_for("messages")}#message-new">{_MC_SVG_PENCIL}New</a></span></div>'
             f'<div class="mc-search">{_MC_SVG_SEARCH}'
             f'<input id="mc_conv_search" placeholder="Search connections" '
             f'aria-label="Search conversations by first letter" autocomplete="off">'
             f'<button type="button" class="mc-clear" id="mc_conv_clear" aria-label="Clear search" style="display:none">✕</button></div>'
             f'<p class="mc-search-meta" id="mc_conv_meta"></p></div>')
-    if summaries:
+    if entries:
         lst = (f'<div class="mc-list" id="mc_list">{items}'
                f'<div class="mc-nomatch" id="mc_nomatch" style="display:none">'
                f'<p class="mc-nomatch-t">No matches</p><p class="muted">Nothing here starts with that yet. '
@@ -7955,6 +8238,428 @@ def conversation_updates(user_id):
         "ORDER BY id DESC LIMIT 1", (user["id"], other["id"])).fetchone()
     return jsonify({"messages": out,
                     "own_last_read": bool(last_own and last_own["is_read"])})
+
+GROUP_THREAD_JS = """
+<script>(function(){
+var m=document.getElementById("mc_msgs");
+function mcBottom(){if(m)m.scrollTop=m.scrollHeight;}
+mcBottom();
+if(window.requestAnimationFrame)requestAnimationFrame(function(){mcBottom();});
+window.addEventListener("load",mcBottom);
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(mcBottom);
+setTimeout(mcBottom,350);
+var ta=document.getElementById("mc_input"),send=document.getElementById("mc_send"),count=document.getElementById("mc_count"),form=document.getElementById("mc_form");
+if(!ta||!m)return;
+var gid=m.getAttribute("data-group");
+var myId=m.getAttribute("data-me");
+var lastId=parseInt(m.getAttribute("data-last-id")||"0",10)||0;
+var tmpSeq=0;
+function upd(){
+ta.style.height="auto";ta.style.height=Math.min(ta.scrollHeight,120)+"px";
+var n=ta.value.length;
+send.disabled=!ta.value.trim()||n>2000;
+if(n>1600){count.textContent=n.toLocaleString()+" / 2,000";}else{count.textContent="";}
+count.classList.toggle("warn",n>1850&&n<=2000);
+count.classList.toggle("over",n>2000);
+}
+ta.addEventListener("input",upd);
+function clockNow(){var d=new Date(),h=d.getHours(),ap=h>=12?"PM":"AM";h=h%12||12;var mi=d.getMinutes();return h+":"+(mi<10?"0":"")+mi+" "+ap;}
+function nearBottom(){return m.scrollHeight-m.scrollTop-m.clientHeight<90;}
+function daySep(label){
+var days=m.querySelectorAll(".mc-day span"),last=days.length?days[days.length-1].textContent:null;
+if(last!==label){var dv=document.createElement("div");dv.className="mc-day";var sp=document.createElement("span");sp.textContent=label;dv.appendChild(sp);m.appendChild(dv);}
+}
+function stripReceipt(){
+var metas=m.querySelectorAll(".mc-meta.mine"),lm=metas.length?metas[metas.length-1]:null;
+if(lm){var r=lm.querySelector(".mc-sent,.mc-sending,.mc-failed");if(r)r.remove();}
+}
+function metaFor(mid){return m.querySelector('.mc-meta[data-mid="'+mid+'"]');}
+function setState(row,state,clock){
+var mt=metaFor(row.getAttribute("data-mid"));if(!mt)return;
+var old=mt.querySelector(".mc-sent,.mc-sending,.mc-failed");if(old)old.remove();
+row.classList.toggle("failed",state==="failed");
+if(clock){var ck=mt.querySelector(".mc-clock");if(ck)ck.textContent=clock;}
+if(state==="none")return;
+var s=document.createElement("span");
+if(state==="sending"){s.className="mc-sending";s.textContent="Sending\u2026";}
+else if(state==="sent"){s.className="mc-sent";s.textContent="Sent";}
+else if(state==="failed"){s.className="mc-failed";s.textContent="Failed \u00b7 Tap to retry";}
+mt.appendChild(s);
+}
+function makeRow(mid,mine,body,ava,sender){
+var row=document.createElement("div");
+row.className="mc-row"+(mine?" mine":"")+" tail";
+row.setAttribute("data-mid",mid);
+row.setAttribute("data-sender",sender||"");
+if(!mine){var tv=document.createElement("span");tv.className="mc-tava";tv.innerHTML=ava||"";row.appendChild(tv);}
+var bub=document.createElement("div");bub.className="mc-bubble "+(mine?"mine":"theirs");bub.textContent=body;row.appendChild(bub);
+return row;
+}
+function makeMeta(mid,mine,clock){
+var mt=document.createElement("div");
+mt.className="mc-meta"+(mine?" mine":" theirs");
+mt.setAttribute("data-mid",mid);
+var ck=document.createElement("span");ck.className="mc-clock";ck.textContent=clock;mt.appendChild(ck);
+return mt;
+}
+function senderLabel(name){
+var dv=document.createElement("div");dv.className="mc-sender";dv.textContent=name;return dv;
+}
+function confirmRow(row,id,clock){
+var old=row.getAttribute("data-mid");
+row.setAttribute("data-mid",id);
+var mt=metaFor(old);if(mt)mt.setAttribute("data-mid",id);
+if(id>lastId)lastId=id;
+setState(row,"sent",clock);
+}
+function postMessage(row,text){
+var fd=new FormData();fd.append("body",text);
+fetch(window.location.pathname,{method:"POST",headers:{"X-PCC-Ajax":"1"},body:fd})
+.then(function(r){return r.json().then(function(d){return {ok:r.ok&&!!d.ok,d:d};});})
+.then(function(res){if(!res.ok)throw new Error("send failed");confirmRow(row,res.d.id,res.d.clock);})
+.catch(function(){if(row.getAttribute("data-mid").indexOf("tmp")===0)setState(row,"failed");});
+}
+function doSend(){
+var text=ta.value.trim();
+if(!text||ta.value.length>2000)return;
+if(window.pccSendBlip)window.pccSendBlip();
+var greet=m.querySelector(".mc-greet");if(greet)greet.remove();
+daySep("Today");
+stripReceipt();
+tmpSeq+=1;var tmp="tmp"+tmpSeq;
+var row=makeRow(tmp,true,text,"",myId);
+var mt=makeMeta(tmp,true,clockNow());
+m.appendChild(row);m.appendChild(mt);
+setState(row,"sending");
+mcBottom();
+ta.value="";upd();ta.focus();
+postMessage(row,text);
+}
+if(form){form.addEventListener("submit",function(e){e.preventDefault();doSend();});}
+ta.addEventListener("keydown",function(e){if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();if(!send.disabled){if(form&&form.requestSubmit){form.requestSubmit();}else{doSend();}}}});
+function appendFromServer(msg){
+var greet=m.querySelector(".mc-greet");if(greet)greet.remove();
+daySep(msg.day);
+var rows=m.querySelectorAll(".mc-row"),lastRow=rows.length?rows[rows.length-1]:null;
+var sameRun=!!lastRow&&lastRow.getAttribute("data-sender")===String(msg.sender_id);
+if(sameRun){
+var meta=metaFor(lastRow.getAttribute("data-mid"));
+lastRow.classList.remove("tail");
+if(!msg.mine){var av=lastRow.querySelector(".mc-tava");if(av){var gh=document.createElement("span");gh.className="mc-ghost";av.parentNode.replaceChild(gh,av);}}
+var row=makeRow(msg.id,msg.mine,msg.body,msg.ava,msg.sender_id);
+if(meta){meta.setAttribute("data-mid",msg.id);m.insertBefore(row,meta);}
+else{m.appendChild(row);m.appendChild(makeMeta(msg.id,msg.mine,msg.clock));}
+if(msg.mine)setState(row,"sent",msg.clock);
+else{var ck=meta?meta.querySelector(".mc-clock"):null;if(ck)ck.textContent=msg.clock;}
+return;
+}
+if(msg.mine)stripReceipt();
+if(!msg.mine&&msg.name)m.appendChild(senderLabel(msg.name));
+var row2=makeRow(msg.id,msg.mine,msg.body,msg.ava,msg.sender_id);
+m.appendChild(row2);m.appendChild(makeMeta(msg.id,msg.mine,msg.clock));
+if(msg.mine)setState(row2,"sent",msg.clock);
+}
+function merge(d){
+if(!d)return;
+var wasBottom=nearBottom(),changed=false;
+(d.messages||[]).forEach(function(msg){
+if(m.querySelector('.mc-row[data-mid="'+msg.id+'"]')){if(msg.id>lastId)lastId=msg.id;return;}
+if(msg.mine){
+var trows=m.querySelectorAll('.mc-row.mine[data-mid^="tmp"]'),adopted=false;
+for(var i=0;i<trows.length;i++){var b=trows[i].querySelector(".mc-bubble");if(b&&b.textContent===msg.body){confirmRow(trows[i],msg.id,msg.clock);adopted=true;break;}}
+if(adopted){changed=true;return;}
+}
+appendFromServer(msg);changed=true;
+if(msg.id>lastId)lastId=msg.id;
+});
+if(changed&&wasBottom)mcBottom();
+}
+function pollOnce(cb){
+fetch("/api/messages/group/"+gid+"/updates?after="+lastId)
+.then(function(r){return r.json();})
+.then(function(d){merge(d);if(cb)cb();})
+.catch(function(){if(cb)cb();});
+}
+setInterval(function(){if(document.visibilityState==="visible")pollOnce();},4000);
+document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")pollOnce();});
+m.addEventListener("click",function(e){
+var f=e.target&&e.target.closest?e.target.closest(".mc-failed"):null;
+if(!f)return;
+var mt=f.closest(".mc-meta");if(!mt)return;
+var row=m.querySelector('.mc-row[data-mid="'+mt.getAttribute("data-mid")+'"]');
+if(!row)return;
+var text=row.querySelector(".mc-bubble").textContent;
+setState(row,"sending");
+pollOnce(function(){if(row.getAttribute("data-mid").indexOf("tmp")===0)postMessage(row,text);});
+});
+var stick=true;
+m.addEventListener("scroll",function(){stick=nearBottom();},{passive:true});
+if(window.visualViewport){window.visualViewport.addEventListener("resize",function(){if(stick)mcBottom();});}
+ta.addEventListener("focus",function(){if(stick)setTimeout(mcBottom,300);});
+upd();
+})();</script>"""
+
+
+def _group_thread_pane_html(user, db, group):
+    """Right pane for a group thread: header with the group title and a
+    participants line, bubbles labelled with each sender's name (a group
+    needs them; 1:1 doesn't), and the shared composer. Mirrors
+    _thread_pane_html."""
+    gid = group["id"]
+    members = db.execute(
+        "SELECT u.id, u.name FROM group_members gm JOIN users u ON u.id = gm.user_id "
+        "WHERE gm.group_id = ? ORDER BY u.name", (gid,)).fetchall()
+    title = _group_title(db, group, user["id"])
+    others = [mb for mb in members if mb["id"] != user["id"]]
+    names = ", ".join((mb["name"] or "") for mb in others)
+    sub = f"{len(members)} people · {names}" if names else f"{len(members)} people"
+    head = (f'<div class="mc-thread-head">'
+            f'<a class="mc-back" href="{url_for("messages")}" aria-label="Back to conversations">{_MC_SVG_CHEV}</a>'
+            f'<span class="mc-ava"><span class="mc-ava-ph">👥</span></span>'
+            f'<div class="mc-who"><div class="mc-tname">{esc(title)}</div>'
+            f'<div class="mc-sub">{esc(sub)}</div></div></div>')
+    rows = db.execute(
+        "SELECT gm.*, u.name AS sender_name FROM group_messages gm "
+        "JOIN users u ON u.id = gm.sender_id WHERE gm.group_id = ? "
+        "ORDER BY gm.created_at ASC, gm.id ASC", (gid,)).fetchall()
+    if not rows:
+        msgs = (f'<div class="mc-greet"><span class="mc-ava-ph" style="width:64px;height:64px;font-size:30px">👥</span>'
+                f'<h3>{esc(title)}</h3>'
+                f'<p class="muted">{len(members)} people in this group. '
+                f'Say hello to get the conversation started.</p></div>')
+    else:
+        # Group into days, then into consecutive-sender runs.
+        runs = []  # (day_label, sender_id, [(row, dt), ...])
+        for r in rows:
+            dt = _msg_dt(r["created_at"])
+            label = _msg_day_label(dt)
+            if runs and runs[-1][0] == label and runs[-1][1] == r["sender_id"]:
+                runs[-1][2].append((r, dt))
+            else:
+                runs.append((label, r["sender_id"], [(r, dt)]))
+        parts = []
+        cur_day = None
+        for label, sender_id, run_rows in runs:
+            if label != cur_day:
+                parts.append(f'<div class="mc-day"><span>{esc(label)}</span></div>')
+                cur_day = label
+            mine = sender_id == user["id"]
+            if not mine:
+                parts.append(f'<div class="mc-sender">{esc(run_rows[0][0]["sender_name"] or "")}</div>')
+            for i, (r, dt) in enumerate(run_rows):
+                tail = i == len(run_rows) - 1
+                ava = ""
+                if not mine:
+                    ava = (f'<span class="mc-tava">{_avatar_html(sender_id, 28)}</span>' if tail
+                           else '<span class="mc-ghost"></span>')
+                cls = " mine" if mine else ""
+                tcls = " tail" if tail else ""
+                bcls = "mine" if mine else "theirs"
+                parts.append(f'<div class="mc-row{cls}{tcls}" data-mid="{r["id"]}" data-sender="{sender_id}">{ava}'
+                             f'<div class="mc-bubble {bcls}">{esc(r["body"])}</div></div>')
+            receipt = ' <span class="mc-sent">Sent</span>' if mine else ""
+            mcls = " mine" if mine else " theirs"
+            parts.append(f'<div class="mc-meta{mcls}" data-mid="{run_rows[-1][0]["id"]}">'
+                         f'<span class="mc-clock">{esc(_msg_clock(run_rows[-1][1]))}</span>{receipt}</div>')
+        msgs = "".join(parts)
+    composer = (f'<form method="post" class="mc-composer" id="mc_form">'
+                f'<div class="mc-composer-inner">'
+                f'<textarea name="body" id="mc_input" rows="1" maxlength="2000" '
+                f'placeholder="Message…" aria-label="Message"></textarea>'
+                f'<button type="submit" class="mc-send" id="mc_send" aria-label="Send" disabled>{_MC_SVG_PLANE}</button></div>'
+                f'<div class="mc-composer-foot"><span>Enter to send · Shift + Enter for a new line</span>'
+                f'<span class="mc-count" id="mc_count"></span></div></form>')
+    last_id = rows[-1]["id"] if rows else 0
+    return (f'<div class="mc-thread">{head}'
+            f'<div class="mc-msgs" id="mc_msgs" data-group="{gid}" data-me="{user["id"]}" data-last-id="{last_id}">{msgs}</div>{composer}</div>{GROUP_THREAD_JS}')
+
+
+GROUP_NEW_JS = """
+<script>(function(){
+var input=document.getElementById("grp_search"),list=document.getElementById("grp_list"),
+count=document.getElementById("grp_count"),btn=document.getElementById("grp_create");
+if(!list||!btn)return;
+var rows=list.querySelectorAll(".person-row"),boxes=list.querySelectorAll("input[type=checkbox]");
+function refresh(){
+var q=input?input.value.trim().toLowerCase():"",n=0;
+rows.forEach(function(li){var hit=!q||(li.getAttribute("data-search")||"").toLowerCase().indexOf(q)===0;li.style.display=hit?"":"none";});
+boxes.forEach(function(b){if(b.checked)n++;});
+btn.disabled=n<2;
+count.textContent=!n?"Pick at least 2 people to start a group.":(n===1?"Pick at least 1 more person.":n+" people selected — tap Create group.");
+}
+if(input)input.addEventListener("input",refresh);
+boxes.forEach(function(b){b.addEventListener("change",refresh);});
+refresh();
+})();</script>"""
+
+
+def _group_new_html(user, db, selected=None, name_val=""):
+    """Create-group form: an optional name plus a checkbox picker over
+    the same pool the 1:1 composer offers — every registered member,
+    with blocked members excluded both ways."""
+    selected = selected or set()
+    hide = blocked_ids(user["id"]) | blocked_by_ids(user["id"])
+    others = db.execute(
+        "SELECT id, name, airline, base FROM users WHERE id != ? ORDER BY name",
+        (user["id"],)).fetchall()
+    items = ""
+    for o in others:
+        if o["id"] in hide:
+            continue
+        meta = " · ".join(x for x in ["Your connection", esc(o["airline"] or ""),
+                                     esc(o["base"] or "")] if x)
+        chk = " checked" if o["id"] in selected else ""
+        items += (
+            f'<label class="person-row" data-search="{esc(((o["name"] or "").split() or [""])[0])}">'
+            f'<input type="checkbox" name="member_ids" value="{o["id"]}"{chk} '
+            f'style="width:22px;height:22px;flex:0 0 auto;accent-color:#0284c7">'
+            f'<span class="p-ava">{_avatar_html(o["id"], 46, lazy=True)}</span>'
+            f'<span class="p-main"><span class="p-name" style="display:block">{esc(o["name"])}</span>'
+            f'<span class="p-meta" style="display:block">{meta}</span></span></label>')
+    return (f'<div class="card"><h2>👥 New group message</h2>'
+            f'<p class="muted">Pick 2 or more people — everyone in the group can read and post. '
+            f'Name the group if you like; leave it blank and it is titled with their names.</p>'
+            f'<form method="post" action="{url_for("group_new")}">'
+            f'<label>Group name (optional)</label>'
+            f'<input name="name" maxlength="80" value="{esc(name_val)}" '
+            f'placeholder="e.g. ORD layover crew" autocomplete="off">'
+            f'<div class="mini-search"><input id="grp_search" placeholder="Type a name to find people…" autocomplete="off"></div>'
+            f'<p class="muted" id="grp_count"></p>'
+            f'<ul id="grp_list" class="person-list">{items}</ul>'
+            f'<button type="submit" id="grp_create" disabled>Create group</button>'
+            f'</form></div>' + GROUP_NEW_JS)
+
+
+@app.route("/messages/group/new", methods=["GET", "POST"])
+@login_required
+def group_new():
+    """Create a group conversation: the creator plus 2 or more picked
+    members. Creating opens the new group thread. Premium accounts only:
+    creating groups is the one gated action (members need no flag)."""
+    user = current_user()
+    if not _is_premium(user):
+        return page("Messages", user,
+                    '<div class="card"><h2>👥 New group message</h2>'
+                    '<p class="muted">Group messaging is a Premium feature, and it is '
+                    'not turned on for your account yet.</p></div>')
+    db = get_db()
+    if request.method == "POST":
+        name = (request.form.get("name") or "").strip()[:80]
+        ids = []
+        for v in request.form.getlist("member_ids"):
+            try:
+                i = int(v)
+            except (TypeError, ValueError):
+                continue
+            if i != user["id"] and i not in ids:
+                ids.append(i)
+        hide = blocked_ids(user["id"]) | blocked_by_ids(user["id"])
+        valid = [i for i in ids if i not in hide
+                 and db.execute("SELECT id FROM users WHERE id = ?", (i,)).fetchone()]
+        error = None
+        if len(valid) < 2:
+            error = "Pick at least 2 people for a group message."
+        elif name and _contains_objectionable(name):
+            error = "That group name isn't allowed — please pick another."
+        if error:
+            return page("Messages", user,
+                        _group_new_html(user, db, selected=set(valid), name_val=name),
+                        error=error)
+        if USE_POSTGRES:
+            cur = db.execute("INSERT INTO group_conversations (name, creator_id) "
+                             "VALUES (?,?) RETURNING id", (name or None, user["id"]))
+            gid = cur.fetchone()["id"]
+        else:
+            cur = db.execute("INSERT INTO group_conversations (name, creator_id) "
+                             "VALUES (?,?)", (name or None, user["id"]))
+            gid = cur.lastrowid
+        for mid in [user["id"]] + valid:
+            db.execute("INSERT INTO group_members (group_id, user_id) VALUES (?,?)",
+                       (gid, mid))
+        db.commit()
+        return redirect(url_for("group_conversation", group_id=gid))
+    return page("Messages", user, _group_new_html(user, db))
+
+
+@app.route("/messages/group/<int:group_id>", methods=["GET", "POST"])
+@login_required
+def group_conversation(group_id):
+    """Group thread; members only. Viewing marks the group read."""
+    user = current_user()
+    db = get_db()
+    group = db.execute("SELECT * FROM group_conversations WHERE id = ?",
+                       (group_id,)).fetchone()
+    member = group and db.execute(
+        "SELECT user_id FROM group_members WHERE group_id = ? AND user_id = ?",
+        (group_id, user["id"])).fetchone()
+    if not group or not member:
+        return redirect(url_for("messages"))
+    if request.method == "POST":
+        body = (request.form.get("body") or "").strip()
+        if body and not _contains_objectionable(body):
+            if USE_POSTGRES:
+                cur = db.execute("INSERT INTO group_messages (group_id, sender_id, body) "
+                                 "VALUES (?,?,?) RETURNING id",
+                                 (group_id, user["id"], body[:2000]))
+                new_msg_id = cur.fetchone()["id"]
+            else:
+                cur = db.execute("INSERT INTO group_messages (group_id, sender_id, body) "
+                                 "VALUES (?,?,?)",
+                                 (group_id, user["id"], body[:2000]))
+                new_msg_id = cur.lastrowid
+            db.commit()
+            thread_url = (request.host_url.rstrip("/")
+                          + url_for("group_conversation", group_id=group_id))
+            if request.headers.get("X-PCC-Ajax") == "1":
+                # Same pattern as 1:1: store first, fan out in the background.
+                row = db.execute("SELECT created_at FROM group_messages WHERE id = ?",
+                                 (new_msg_id,)).fetchone()
+                dt = _msg_dt(row["created_at"]) if row else None
+                _notify_group_message_bg({"id": user["id"], "name": user["name"]},
+                                         group, body, thread_url)
+                return jsonify({"ok": True, "id": new_msg_id,
+                                "clock": _msg_clock(dt), "day": _msg_day_label(dt)})
+            _notify_group_message(user, group, body, thread_url)
+        if request.headers.get("X-PCC-Ajax") == "1":
+            return jsonify({"ok": False}), 400
+        return redirect(url_for("group_conversation", group_id=group_id))
+    _mark_group_read(db, user["id"], group_id)
+    shell = (f'<div class="mc-shell mc-showthread">'
+             f'{_inbox_pane_html(user, db, active_group_id=group_id)}'
+             f'{_group_thread_pane_html(user, db, group)}</div>')
+    return page("Messages", user, shell, chat=True)
+
+
+@app.route("/api/messages/group/<int:group_id>/updates")
+@login_required
+def group_conversation_updates(group_id):
+    """JSON feed for an open group thread: messages after ?after=<id>,
+    oldest first, each with its sender. Fetching counts as viewing, so
+    the group is marked read for the viewer — same as the 1:1 feed."""
+    user = current_user()
+    db = get_db()
+    member = db.execute(
+        "SELECT user_id FROM group_members WHERE group_id = ? AND user_id = ?",
+        (group_id, user["id"])).fetchone()
+    if not member:
+        return jsonify({"messages": [], "own_last_read": False})
+    after = request.args.get("after", 0, type=int) or 0
+    rows = db.execute(
+        "SELECT gm.*, u.name AS sender_name FROM group_messages gm "
+        "JOIN users u ON u.id = gm.sender_id "
+        "WHERE gm.group_id = ? AND gm.id > ? ORDER BY gm.id ASC",
+        (group_id, after)).fetchall()
+    _mark_group_read(db, user["id"], group_id)
+    out = []
+    for r in rows:
+        dt = _msg_dt(r["created_at"])
+        item = {"id": r["id"], "mine": r["sender_id"] == user["id"], "body": r["body"],
+                "clock": _msg_clock(dt), "day": _msg_day_label(dt),
+                "sender_id": r["sender_id"], "name": r["sender_name"] or ""}
+        if not item["mine"]:
+            item["ava"] = _avatar_html(r["sender_id"], 28)
+        out.append(item)
+    return jsonify({"messages": out, "own_last_read": False})
 
 # ---------------------------------------------------------------- PWA
 PWA_ICON_SVG = (
