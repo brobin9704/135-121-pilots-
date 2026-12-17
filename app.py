@@ -1912,6 +1912,7 @@ input:disabled{opacity:.55}
 .mc-nomatch-t{font-size:15px;font-weight:800;margin:0 0 4px}
 .mc-thread{display:flex;flex-direction:column;min-height:0;min-width:0}
 .mc-thread-head{display:flex;gap:12px;align-items:center;padding:13px 18px;border-bottom:1px solid rgba(120,190,255,.16)}
+.mc-members{flex:0 0 auto;text-decoration:none;font-size:13px;font-weight:800;color:#4fc3ff;border:1px solid rgba(79,195,255,.45);border-radius:999px;padding:7px 14px}
 .mc-back{display:none;width:38px;height:38px;border-radius:50%;background:rgba(79,195,255,.10);align-items:center;justify-content:center;flex:0 0 auto;text-decoration:none}
 .mc-back svg{width:19px;height:19px;fill:#f2f8ff}
 .mc-who{flex:1;min-width:0}
@@ -2078,6 +2079,7 @@ html.light .mc-search input{color:#0c2531}
 html.light .mc-clear{background:#e2e8f0;color:#0c2531}
 html.light .mc-search-meta b{color:#0284c7}
 html.light .mc-thread-head{border-bottom-color:#e2e8f0}
+html.light .mc-members{color:#0284c7;border-color:#7dd3fc}
 html.light .mc-back{background:#f1f5f9}
 html.light .mc-back svg{fill:#0c2531}
 html.light .mc-ava-ph{background:#e0f2fe}
@@ -7654,6 +7656,45 @@ def _notify_group_message_bg(sender, group, body, thread_url):
     threading.Thread(target=_run, daemon=True).start()
 
 
+def _notify_group_added(creator, group, added_ids, thread_url):
+    """Tell each person the creator just added them to a group: push
+    when they have a push route, otherwise the standard email — the
+    same rule as _notify_group_message, minus a message body."""
+    if not added_ids:
+        return
+    db = get_db()
+    path = f"/messages/group/{group['id']}"
+    for uid in added_ids:
+        to_user = db.execute("SELECT id, name, email FROM users WHERE id = ?",
+                             (uid,)).fetchone()
+        if not to_user:
+            continue
+        _send_push(to_user["id"], "BtwnFlghts",
+                   "You've been added to a group on BtwnFlghts.", path)
+        if _has_push_route(db, to_user["id"]):
+            continue
+        title = _group_title(db, group, to_user["id"])
+        send_email(to_user["email"],
+                   f"{creator['name']} added you to {title} on BtwnFlghts",
+                   f"Hi {to_user['name']},\n\n{creator['name']} added you to "
+                   f"the group \u201c{title}\u201d on BtwnFlghts.\n\n"
+                   f"Log in at {thread_url} to see the conversation and say hello.\n\n"
+                   f"Tip: turn on push notifications in the app (My Profile > Push "
+                   f"notifications) to get new messages instantly - and stop these "
+                   f"emails.\n")
+
+
+def _notify_group_added_bg(creator, group, added_ids, thread_url):
+    """_notify_group_added off the request path (see _notify_message_bg)."""
+    def _run():
+        with app.app_context():
+            try:
+                _notify_group_added(creator, group, added_ids, thread_url)
+            except Exception:
+                pass
+    threading.Thread(target=_run, daemon=True).start()
+
+
 @app.route("/messages", methods=["GET", "POST"])
 @login_required
 def messages():
@@ -8413,11 +8454,16 @@ def _group_thread_pane_html(user, db, group):
     others = [mb for mb in members if mb["id"] != user["id"]]
     names = ", ".join((mb["name"] or "") for mb in others)
     sub = f"{len(members)} people · {names}" if names else f"{len(members)} people"
+    # Only the group's creator manages members; the entry lives on the
+    # thread header next to the participants line and is rendered for
+    # no one else (the manage routes re-check creatorship server-side).
+    manage = (f'<a class="mc-members" href="{url_for("group_members_manage", group_id=gid)}">Members</a>'
+              if group["creator_id"] == user["id"] else "")
     head = (f'<div class="mc-thread-head">'
             f'<a class="mc-back" href="{url_for("messages")}" aria-label="Back to conversations">{_MC_SVG_CHEV}</a>'
             f'<span class="mc-ava"><span class="mc-ava-ph">👥</span></span>'
             f'<div class="mc-who"><div class="mc-tname">{esc(title)}</div>'
-            f'<div class="mc-sub">{esc(sub)}</div></div></div>')
+            f'<div class="mc-sub">{esc(sub)}</div></div>{manage}</div>')
     rows = db.execute(
         "SELECT gm.*, u.name AS sender_name FROM group_messages gm "
         "JOIN users u ON u.id = gm.sender_id WHERE gm.group_id = ? "
@@ -8628,6 +8674,190 @@ def group_conversation(group_id):
              f'{_inbox_pane_html(user, db, active_group_id=group_id)}'
              f'{_group_thread_pane_html(user, db, group)}</div>')
     return page("Messages", user, shell, chat=True)
+
+
+GROUP_MEMBERS_JS = """
+<script>(function(){
+var input=document.getElementById("gma_search"),list=document.getElementById("gma_list"),
+count=document.getElementById("gma_count"),btn=document.getElementById("gma_add");
+if(!list||!btn)return;
+var rows=list.querySelectorAll(".person-row"),boxes=list.querySelectorAll("input[type=checkbox]");
+function refresh(){
+var q=input?input.value.trim().toLowerCase():"",n=0;
+rows.forEach(function(li){var hit=!q||(li.getAttribute("data-search")||"").toLowerCase().indexOf(q)===0;li.style.display=hit?"":"none";});
+boxes.forEach(function(b){if(b.checked)n++;});
+btn.disabled=n<1;
+count.textContent=!n?"Pick at least 1 person to add.":n+" selected — tap Add to group.";
+}
+if(input)input.addEventListener("input",refresh);
+boxes.forEach(function(b){b.addEventListener("change",refresh);});
+refresh();
+})();</script>"""
+
+
+def _group_members_html(user, db, group):
+    """Creator-only member management for a group: the current members
+    with a Remove control next to each (never next to the creator), and
+    an add picker over the same pool group creation offers, minus the
+    people already in the group."""
+    gid = group["id"]
+    title = _group_title(db, group, user["id"])
+    members = db.execute(
+        "SELECT u.id, u.name, u.airline, u.base FROM group_members gm "
+        "JOIN users u ON u.id = gm.user_id WHERE gm.group_id = ? ORDER BY u.name",
+        (gid,)).fetchall()
+    rows = ""
+    for mb in members:
+        meta = " · ".join(x for x in [esc(mb["airline"] or ""),
+                                     esc(mb["base"] or "")] if x)
+        if mb["id"] == group["creator_id"]:
+            act = '<span class="p-act"><span class="muted">Group creator</span></span>'
+        else:
+            cname = (mb["name"] or "this person").replace("'", "")
+            act = (f'<form method="post" class="p-act" '
+                   f'action="{url_for("group_member_remove", group_id=gid)}">'
+                   f'<input type="hidden" name="user_id" value="{mb["id"]}">'
+                   f'<button type="submit" class="p-btn p-btn-danger" '
+                   f'onclick="return confirm(\'Remove {esc(cname)} from this group?\')">Remove</button></form>')
+        rows += (f'<li class="person-row"><span class="p-ava">{_avatar_html(mb["id"], 46, lazy=True)}</span>'
+                 f'<span class="p-main"><span class="p-name" style="display:block">{esc(mb["name"])}</span>'
+                 f'<span class="p-meta" style="display:block">{meta}</span></span>{act}</li>')
+    member_ids = {mb["id"] for mb in members}
+    hide = blocked_ids(user["id"]) | blocked_by_ids(user["id"])
+    others = db.execute(
+        "SELECT id, name, airline, base FROM users WHERE id != ? ORDER BY name",
+        (user["id"],)).fetchall()
+    items = ""
+    for o in others:
+        if o["id"] in hide or o["id"] in member_ids:
+            continue
+        meta = " · ".join(x for x in ["Your connection", esc(o["airline"] or ""),
+                                     esc(o["base"] or "")] if x)
+        items += (
+            f'<label class="person-row" data-search="{esc(((o["name"] or "").split() or [""])[0])}">'
+            f'<input type="checkbox" name="member_ids" value="{o["id"]}" '
+            f'style="width:22px;height:22px;flex:0 0 auto;accent-color:#0284c7">'
+            f'<span class="p-ava">{_avatar_html(o["id"], 46, lazy=True)}</span>'
+            f'<span class="p-main"><span class="p-name" style="display:block">{esc(o["name"])}</span>'
+            f'<span class="p-meta" style="display:block">{meta}</span></span></label>')
+    if items:
+        add_card = (f'<div class="card"><h2>Add people</h2>'
+                    f'<form method="post" action="{url_for("group_member_add", group_id=gid)}">'
+                    f'<div class="mini-search"><input id="gma_search" placeholder="Type a name to find people…" autocomplete="off"></div>'
+                    f'<p class="muted" id="gma_count"></p>'
+                    f'<ul id="gma_list" class="person-list">{items}</ul>'
+                    f'<button type="submit" id="gma_add" disabled>Add to group</button>'
+                    f'</form></div>' + GROUP_MEMBERS_JS)
+    else:
+        add_card = ('<div class="card"><h2>Add people</h2>'
+                    '<p class="muted">Everyone you can add is already in this group.</p></div>')
+    return (f'<div class="card"><h2>👥 Members — {esc(title)}</h2>'
+            f'<p class="muted">{len(members)} people in this group. Only you, the '
+            f'group\u2019s creator, can add or remove people.</p>'
+            f'<ul class="person-list">{rows}</ul>'
+            f'<p><a href="{url_for("group_conversation", group_id=gid)}">← Back to the conversation</a></p></div>'
+            + add_card)
+
+
+def _creator_group(db, group_id, user_id):
+    """The group row when user_id created the group, else None. Member
+    management follows creatorship alone — Premium gates creating a
+    group, never managing one you created, so a creator whose Premium
+    is later switched off keeps managing their groups."""
+    group = db.execute("SELECT * FROM group_conversations WHERE id = ?",
+                       (group_id,)).fetchone()
+    if not group or group["creator_id"] != user_id:
+        return None
+    return group
+
+
+@app.route("/messages/group/<int:group_id>/members")
+@login_required
+def group_members_manage(group_id):
+    """Member management page — the group's creator only. A member who
+    didn't create the group is sent back to the thread; anyone else is
+    sent back to the inbox."""
+    user = current_user()
+    db = get_db()
+    group = db.execute("SELECT * FROM group_conversations WHERE id = ?",
+                       (group_id,)).fetchone()
+    if not group:
+        return redirect(url_for("messages"))
+    if group["creator_id"] != user["id"]:
+        member = db.execute(
+            "SELECT user_id FROM group_members WHERE group_id = ? AND user_id = ?",
+            (group_id, user["id"])).fetchone()
+        if member:
+            return redirect(url_for("group_conversation", group_id=group_id))
+        return redirect(url_for("messages"))
+    return page("Group members", user, _group_members_html(user, db, group))
+
+
+@app.route("/messages/group/<int:group_id>/members/add", methods=["POST"])
+@login_required
+def group_member_add(group_id):
+    """Creator-only: add people to the group. New members see the full
+    thread history and start caught up — their read marker begins at
+    the group's newest message, so joining doesn't light up the badge
+    for the whole backlog. Each added member gets the added-to-group
+    notification. Adding someone already in the group is a no-op."""
+    user = current_user()
+    db = get_db()
+    group = _creator_group(db, group_id, user["id"])
+    if not group:
+        return redirect(url_for("messages"))
+    ids = []
+    for v in request.form.getlist("member_ids"):
+        try:
+            i = int(v)
+        except (TypeError, ValueError):
+            continue
+        if i != user["id"] and i not in ids:
+            ids.append(i)
+    hide = blocked_ids(user["id"]) | blocked_by_ids(user["id"])
+    existing = {r["user_id"] for r in db.execute(
+        "SELECT user_id FROM group_members WHERE group_id = ?",
+        (group_id,)).fetchall()}
+    valid = [i for i in ids if i not in hide and i not in existing
+             and db.execute("SELECT id FROM users WHERE id = ?", (i,)).fetchone()]
+    if valid:
+        row = db.execute("SELECT MAX(id) AS mid FROM group_messages WHERE group_id = ?",
+                         (group_id,)).fetchone()
+        mid = (row["mid"] or 0) if row else 0
+        for uid in valid:
+            db.execute("INSERT INTO group_members (group_id, user_id) VALUES (?,?)",
+                       (group_id, uid))
+            db.execute("INSERT INTO group_reads (group_id, user_id, last_read_id) "
+                       "VALUES (?,?,?)", (group_id, uid, mid))
+        db.commit()
+        thread_url = (request.host_url.rstrip("/")
+                      + url_for("group_conversation", group_id=group_id))
+        _notify_group_added_bg({"id": user["id"], "name": user["name"]},
+                               group, valid, thread_url)
+    return redirect(url_for("group_members_manage", group_id=group_id))
+
+
+@app.route("/messages/group/<int:group_id>/members/remove", methods=["POST"])
+@login_required
+def group_member_remove(group_id):
+    """Creator-only: remove a member from the group. Their messages
+    stay in the thread under their name; their membership and read
+    marker go, so the group leaves their inbox and the thread URL
+    shuts to them at once. The creator can never be removed — not even
+    by themself."""
+    user = current_user()
+    db = get_db()
+    group = _creator_group(db, group_id, user["id"])
+    if not group:
+        return redirect(url_for("messages"))
+    target = request.form.get("user_id", type=int)
+    if target and target != group["creator_id"]:
+        db.execute("DELETE FROM group_members WHERE group_id = ? AND user_id = ?",
+                   (group_id, target))
+        db.execute("DELETE FROM group_reads WHERE group_id = ? AND user_id = ?",
+                   (group_id, target))
+        db.commit()
+    return redirect(url_for("group_members_manage", group_id=group_id))
 
 
 @app.route("/api/messages/group/<int:group_id>/updates")
