@@ -299,6 +299,13 @@ SQLITE_SCHEMA = """
         last_read_id INTEGER NOT NULL DEFAULT 0,
         UNIQUE(group_id, user_id)
     );
+    CREATE TABLE IF NOT EXISTS hidden_chats (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        other_id INTEGER NOT NULL REFERENCES users(id),
+        hidden_up_to_id INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(user_id, other_id)
+    );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (lower(username));
     CREATE TABLE IF NOT EXISTS login_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -462,6 +469,13 @@ POSTGRES_SCHEMA = """
         user_id INTEGER NOT NULL REFERENCES users(id),
         last_read_id INTEGER NOT NULL DEFAULT 0,
         UNIQUE(group_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS hidden_chats (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        other_id INTEGER NOT NULL REFERENCES users(id),
+        hidden_up_to_id INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(user_id, other_id)
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (lower(username));
     CREATE TABLE IF NOT EXISTS login_events (
@@ -1938,6 +1952,21 @@ input:disabled{opacity:.55}
 .mc-badge{background:#e5484d;color:#fff;font-size:11.5px;font-weight:800;min-width:21px;height:21px;border-radius:999px;padding:0 6px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
 .mc-nomatch{padding:18px 10px}
 .mc-nomatch-t{font-size:15px;font-weight:800;margin:0 0 4px}
+.mc-kebab{flex:0 0 auto;width:34px;height:34px;margin:-3px -4px 0 0;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:20px;font-weight:800;line-height:1;color:#a9cdec;cursor:pointer;user-select:none;-webkit-user-select:none}
+.mc-kebab:hover,.mc-kebab.open{background:rgba(79,195,255,.16);color:#f2f8ff}
+.mc-menu{position:fixed;z-index:1200;width:210px;background:#0a2c50;border:1px solid rgba(79,195,255,.4);border-radius:14px;padding:6px;box-shadow:0 10px 24px rgba(0,0,0,.45);box-sizing:border-box}
+.mc-menu[hidden]{display:none}
+.mc-menu-item{display:block;width:100%;box-sizing:border-box;text-align:left;padding:9px 11px;font-size:14px;font-weight:700;color:#f2f8ff;text-decoration:none;background:none;border:0;border-radius:9px;cursor:pointer;font-family:inherit}
+.mc-menu-item:hover{background:rgba(79,195,255,.12)}
+.mc-menu-danger{color:#ff8f8f;border-top:1px solid rgba(79,195,255,.15);border-radius:0 0 9px 9px;margin-top:2px}
+.mc-dialog-back{position:fixed;inset:0;z-index:1300;background:rgba(2,12,24,.66);display:flex;align-items:center;justify-content:center;padding:18px;box-sizing:border-box}
+.mc-dialog-back[hidden]{display:none}
+.mc-dialog{background:#0a2c50;border:1px solid rgba(79,195,255,.4);border-radius:16px;padding:20px 18px;max-width:400px;width:100%;text-align:center;box-shadow:0 24px 60px rgba(0,10,30,.5);box-sizing:border-box}
+.mc-dialog-title{font-size:17px;font-weight:700;color:#f2f8ff;margin-bottom:8px}
+.mc-dialog-body{font-size:13.5px;color:#bcd9f5;line-height:1.55;margin:0 0 8px}
+.mc-dialog-btns{display:flex;gap:9px;margin-top:14px}
+.mc-dialog-cancel{flex:1;background:rgba(120,150,180,.18);border:1px solid rgba(160,190,220,.4);color:#eaf4ff;font-weight:800;font-size:14px;border-radius:11px;padding:11px;cursor:pointer;font-family:inherit}
+.mc-dialog-delete{flex:1;background:#b3352c;border:1px solid #ff9a8f;color:#fff;font-weight:800;font-size:14px;border-radius:11px;padding:11px;cursor:pointer;font-family:inherit}
 .mc-thread{display:flex;flex-direction:column;min-height:0;min-width:0}
 .mc-thread-head{display:flex;gap:12px;align-items:center;padding:13px 18px;border-bottom:1px solid rgba(120,190,255,.16)}
 .mc-members{flex:0 0 auto;text-decoration:none;font-size:13px;font-weight:800;color:#4fc3ff;border:1px solid rgba(79,195,255,.45);border-radius:999px;padding:7px 14px}
@@ -2117,6 +2146,16 @@ html.light .mc-read{color:#0284c7}
 html.light .mc-sender{color:#64748b}
 html.light .mc-failed{color:#dc2626}
 html.light .mc-composer{border-top-color:#e2e8f0}
+html.light .mc-kebab{color:#64748b}
+html.light .mc-kebab:hover,html.light .mc-kebab.open{background:#e2e8f0;color:#0c2531}
+html.light .mc-menu{background:#fff;border-color:#cbd5e1;box-shadow:0 10px 24px rgba(12,37,49,.18)}
+html.light .mc-menu-item{color:#0c2531}
+html.light .mc-menu-item:hover{background:#f1f5f9}
+html.light .mc-menu-danger{color:#dc2626;border-top-color:#e2e8f0}
+html.light .mc-dialog{background:#fff;border-color:#cbd5e1;box-shadow:0 24px 60px rgba(12,37,49,.25)}
+html.light .mc-dialog-title{color:#0c2531}
+html.light .mc-dialog-body{color:#475569}
+html.light .mc-dialog-cancel{background:#f1f5f9;border-color:#cbd5e1;color:#0c2531}
 html.light .mc-composer textarea{background:#fff;color:#0c2531;border-color:#cbd5e1}
 html.light .mc-count.warn{color:#d97706}
 html.light .mc-count.over{color:#dc2626}
@@ -2692,9 +2731,7 @@ def _menu_html(user, title):
     to the Home FBO card."""
     try:
         db = get_db()
-        unread = db.execute(
-            "SELECT COUNT(*) AS n FROM messages WHERE recipient_id = ? AND is_read = 0",
-            (user["id"],)).fetchone()["n"] + _group_unread_count(user["id"])
+        unread = _dm_unread_count(user["id"]) + _group_unread_count(user["id"])
     except Exception:
         unread = 0
     try:
@@ -4184,6 +4221,7 @@ def profile():
         db.execute("DELETE FROM group_reads WHERE group_id IN (SELECT id FROM group_conversations WHERE creator_id=?)", (uid,))
         db.execute("DELETE FROM group_conversations WHERE creator_id=?", (uid,))
         db.execute("DELETE FROM messages WHERE sender_id=? OR recipient_id=?", (uid, uid))
+        db.execute("DELETE FROM hidden_chats WHERE user_id=? OR other_id=?", (uid, uid))
         db.execute("DELETE FROM blocks WHERE blocker_id=? OR blocked_id=?", (uid, uid))
         db.execute("DELETE FROM search_cache WHERE user_id=?", (uid,))
         db.execute("DELETE FROM push_subscriptions WHERE user_id=?", (uid,))
@@ -4796,6 +4834,7 @@ def admin_remove_user(user_id):
     db.execute("DELETE FROM group_reads WHERE group_id IN (SELECT id FROM group_conversations WHERE creator_id=?)", (uid,))
     db.execute("DELETE FROM group_conversations WHERE creator_id=?", (uid,))
     db.execute("DELETE FROM messages WHERE sender_id=? OR recipient_id=?", (uid, uid))
+    db.execute("DELETE FROM hidden_chats WHERE user_id=? OR other_id=?", (uid, uid))
     db.execute("DELETE FROM blocks WHERE blocker_id=? OR blocked_id=?", (uid, uid))
     db.execute("DELETE FROM search_cache WHERE user_id=?", (uid,))
     db.execute("DELETE FROM push_subscriptions WHERE user_id=?", (uid,))
@@ -5129,9 +5168,7 @@ def index():
     checkin = current_checkin(user["id"])
     notes = get_flashed_messages()
     try:
-        _unread = db.execute(
-            "SELECT COUNT(*) AS n FROM messages WHERE recipient_id = ? AND is_read = 0",
-            (user["id"],)).fetchone()["n"] + _group_unread_count(user["id"])
+        _unread = _dm_unread_count(user["id"]) + _group_unread_count(user["id"])
     except Exception:
         _unread = 0
     first = esc(user["name"].split()[0]) if user["name"] else ""
@@ -5398,12 +5435,13 @@ def api_updates():
         friends = [{"id": r["id"], "name": r["name"],
                     "airport": r["airport_code"], "city": r["city"]}
                    for r in rows if is_current(r) and area_matches(checkin, r["airport_code"], r["city"])]
-    unread = db.execute("SELECT COUNT(*) AS n FROM messages WHERE recipient_id = ? AND is_read = 0",
-                        (user["id"],)).fetchone()["n"] + _group_unread_count(user["id"])
+    unread = _dm_unread_count(user["id"]) + _group_unread_count(user["id"])
     latest = db.execute(
         """SELECT u.id AS sender_id, u.name, m.id AS mid, m.created_at FROM messages m JOIN users u ON u.id = m.sender_id
-           WHERE m.recipient_id = ? AND m.is_read = 0 ORDER BY m.created_at DESC, m.id DESC LIMIT 1""",
-        (user["id"],)).fetchone()
+           LEFT JOIN hidden_chats h ON h.user_id = ? AND h.other_id = m.sender_id
+           WHERE m.recipient_id = ? AND m.is_read = 0 AND m.id > COALESCE(h.hidden_up_to_id, 0)
+           ORDER BY m.created_at DESC, m.id DESC LIMIT 1""",
+        (user["id"], user["id"])).fetchone()
     latest_from = latest["name"] if latest else None
     latest_from_id = latest["sender_id"] if latest else None
     glatest = db.execute(
@@ -7289,6 +7327,11 @@ def _conversation_summaries(user_id):
     out = [{"other_id": a["other_id"], "latest": latest[a["other_id"]],
             "unread": unread[a["other_id"]]}
            for a in agg if a["other_id"] in latest]
+    hides = {r["other_id"]: r["hidden_up_to_id"] for r in db.execute(
+        "SELECT other_id, hidden_up_to_id FROM hidden_chats WHERE user_id = ?",
+        (user_id,)).fetchall()}
+    out = [sm for sm in out
+           if sm["latest"]["id"] > hides.get(sm["other_id"], 0)]
     _hide = blocked_ids(user_id) | blocked_by_ids(user_id)
     out = [sm for sm in out if sm["other_id"] not in _hide]
     # Match the old inbox ordering exactly: newest conversation first by
@@ -7296,6 +7339,19 @@ def _conversation_summaries(user_id):
     out.sort(key=lambda s: (s["latest"]["created_at"], s["latest"]["id"]),
              reverse=True)
     return out
+
+
+def _dm_unread_count(user_id):
+    """Unread 1:1 messages for the global badges, excluding threads the
+    user deleted (hid): messages at or below the hide marker don't count
+    — a newer message from that person revives the thread and counts
+    again, matching what the inbox shows."""
+    return get_db().execute(
+        "SELECT COUNT(*) AS n FROM messages m "
+        "LEFT JOIN hidden_chats h ON h.user_id = ? AND h.other_id = m.sender_id "
+        "WHERE m.recipient_id = ? AND m.is_read = 0 "
+        "AND m.id > COALESCE(h.hidden_up_to_id, 0)",
+        (user_id, user_id)).fetchone()["n"]
 
 
 def _group_unread_count(user_id):
@@ -8057,6 +8113,80 @@ if(clear)clear.addEventListener("click",function(){input.value="";filter();input
 filter();
 })();</script>"""
 
+MC_CHAT_MENU_HTML = """
+<div class="mc-menu" id="mc_menu" hidden>
+<a class="mc-menu-item" id="mc_menu_open" href="#">Open chat</a>
+<button type="button" class="mc-menu-item mc-menu-danger" id="mc_menu_delete">🗑 Delete chat</button>
+</div>
+<div class="mc-dialog-back" id="mc_dlg_back" hidden>
+<div class="mc-dialog" role="dialog" aria-modal="true" aria-labelledby="mc_dlg_title">
+<div class="mc-dialog-title" id="mc_dlg_title"></div>
+<p class="mc-dialog-body" id="mc_dlg_body"></p>
+<p class="mc-dialog-body" id="mc_dlg_extra" style="display:none"></p>
+<form method="post" id="mc_dlg_form">
+<div class="mc-dialog-btns">
+<button type="button" class="mc-dialog-cancel" id="mc_dlg_cancel">Cancel</button>
+<button type="submit" class="mc-dialog-delete">Delete</button>
+</div>
+</form>
+</div>
+</div>
+"""
+
+MC_CHAT_MENU_JS = """
+<script>(function(){
+var menu=document.getElementById("mc_menu"),openA=document.getElementById("mc_menu_open"),
+delB=document.getElementById("mc_menu_delete"),
+back=document.getElementById("mc_dlg_back"),form=document.getElementById("mc_dlg_form"),
+title=document.getElementById("mc_dlg_title"),body=document.getElementById("mc_dlg_body"),
+extra=document.getElementById("mc_dlg_extra"),cancel=document.getElementById("mc_dlg_cancel");
+if(!menu||!back)return;
+var cur=null,curBtn=null;
+function closeMenu(){menu.hidden=true;if(curBtn)curBtn.classList.remove("open");curBtn=null;}
+function closeDlg(){back.hidden=true;}
+document.querySelectorAll(".mc-kebab").forEach(function(btn){
+function open(e){
+e.preventDefault();e.stopPropagation();
+if(curBtn===btn&&!menu.hidden){closeMenu();return;}
+closeMenu();
+cur={kind:btn.getAttribute("data-kind"),url:btn.getAttribute("data-url"),
+name:btn.getAttribute("data-title")||"",creator:btn.getAttribute("data-creator")==="1"};
+curBtn=btn;btn.classList.add("open");
+openA.setAttribute("href",cur.url);
+menu.hidden=false;
+var r=btn.getBoundingClientRect();
+menu.style.top=Math.max(8,Math.min(r.bottom+6,window.innerHeight-menu.offsetHeight-10))+"px";
+menu.style.right=Math.max(8,window.innerWidth-r.right)+"px";
+}
+btn.addEventListener("click",open);
+btn.addEventListener("keydown",function(e){if(e.key==="Enter"||e.key===" "){open(e);}});
+});
+delB.addEventListener("click",function(){
+if(!cur)return;
+closeMenu();
+if(cur.kind==="group"){
+title.textContent="Delete \\u201C"+cur.name+"\\u201D?";
+body.textContent="You\\u2019ll leave this group and it will be removed from your list. The other members keep the group and its messages.";
+if(cur.creator){extra.textContent="You\\u2019re the creator \\u2014 the group will continue for the other members without you.";extra.style.display="";}
+else{extra.style.display="none";}
+form.setAttribute("action",cur.url+"/leave");
+}else{
+title.textContent="Delete this chat?";
+body.textContent="The conversation will be removed from your list. The other person keeps their copy.";
+extra.style.display="none";
+form.setAttribute("action",cur.url+"/delete");
+}
+back.hidden=false;
+});
+cancel.addEventListener("click",closeDlg);
+back.addEventListener("click",function(e){if(e.target===back)closeDlg();});
+document.addEventListener("click",function(e){if(!menu.hidden&&!menu.contains(e.target))closeMenu();});
+document.addEventListener("keydown",function(e){if(e.key==="Escape"){closeMenu();closeDlg();}});
+window.addEventListener("resize",closeMenu);
+var lst=document.getElementById("mc_list");
+if(lst)lst.addEventListener("scroll",closeMenu,{passive:true});
+})();</script>"""
+
 MC_THREAD_JS = """
 <script>(function(){
 var m=document.getElementById("mc_msgs");
@@ -8311,6 +8441,10 @@ def _inbox_pane_html(user, db, active_id=None, summaries=None, active_group_id=N
                     area_matches(theirs, mine_c["airport_code"], mine_c["city"]))
         dot = '<span class="mc-dot"></span>' if theirs else ""
         meta = _loc_segments(same, theirs, [o["airline"], o["base"], o["aircraft"]] if o else [])
+        kebab = (f'<span class="mc-kebab" role="button" tabindex="0" '
+                 f'aria-label="Chat options" data-kind="dm" data-target="{oid}" '
+                 f'data-url="{url_for("conversation", user_id=oid)}" '
+                 f'data-title="{esc(name)}" data-creator="0">⋯</span>')
         entries.append(((latest["created_at"], latest["id"]), (
             f'<a class="mc-conv{acls}" href="{url_for("conversation", user_id=oid)}" '
             f'data-name="{esc(name.lower())}">'
@@ -8319,7 +8453,7 @@ def _inbox_pane_html(user, db, active_id=None, summaries=None, active_group_id=N
             f'<span class="mc-time{ucls}">{esc(_msg_list_time(dt))}</span></span>'
             f'<span class="mc-sub">{meta}</span>'
             f'<span class="mc-sniprow"><span class="mc-snip{ucls}">{esc(snip)}</span>{badge}</span>'
-            f'</span></a>')))
+            f'</span>{kebab}</a>')))
     for gs in groups:
         glatest = gs["latest"]
         if glatest:
@@ -8339,6 +8473,11 @@ def _inbox_pane_html(user, db, active_id=None, summaries=None, active_group_id=N
         gbadge = f'<span class="mc-badge">{gunread}</span>' if gunread else ""
         gacls = " active" if active_group_id == gs["group_id"] else ""
         gmeta = f"👥 Group · {gs['member_count']} people"
+        gkebab = (f'<span class="mc-kebab" role="button" tabindex="0" '
+                  f'aria-label="Chat options" data-kind="group" data-target="{gs["group_id"]}" '
+                  f'data-url="{url_for("group_conversation", group_id=gs["group_id"])}" '
+                  f'data-title="{esc(gs["title"])}" '
+                  f'data-creator="{1 if gs["group"]["creator_id"] == user["id"] else 0}">⋯</span>')
         entries.append((gkey, (
             f'<a class="mc-conv{gacls}" href="{url_for("group_conversation", group_id=gs["group_id"])}" '
             f'data-name="{esc(gs["title"].lower())}">'
@@ -8347,7 +8486,7 @@ def _inbox_pane_html(user, db, active_id=None, summaries=None, active_group_id=N
             f'<span class="mc-time{gucls}">{esc(gtstr)}</span></span>'
             f'<span class="mc-sub">{esc(gmeta)}</span>'
             f'<span class="mc-sniprow"><span class="mc-snip{gucls}">{esc(gsnip)}</span>{gbadge}</span>'
-            f'</span></a>')))
+            f'</span>{gkebab}</a>')))
     entries.sort(key=lambda e: e[0], reverse=True)
     items = "".join(h for _, h in entries)
     pill = f'<span class="mc-pill">{total_unread}</span>' if total_unread else ""
@@ -8369,7 +8508,8 @@ def _inbox_pane_html(user, db, active_id=None, summaries=None, active_group_id=N
                f'Clear the search to see all your conversations.</p></div></div>')
     else:
         lst = '<div class="mc-list"><p class="muted" style="padding:12px 10px">No messages yet.</p></div>'
-    return f'<div class="mc-inbox">{head}{lst}</div>{MC_INBOX_JS}'
+    return (f'<div class="mc-inbox">{head}{lst}</div>{MC_INBOX_JS}'
+            f'{MC_CHAT_MENU_HTML}{MC_CHAT_MENU_JS}')
 
 
 def _messages_html(user, db):
@@ -9161,6 +9301,68 @@ def group_member_remove(group_id):
                    (group_id, target))
         db.commit()
     return redirect(url_for("group_members_manage", group_id=group_id))
+
+
+@app.route("/messages/<int:user_id>/delete", methods=["POST"])
+@login_required
+def delete_chat(user_id):
+    """Delete a 1:1 chat — for the requester only. The thread leaves
+    their inbox via a hide marker at the pair's newest message; no
+    message is erased and the other person's inbox is untouched. A
+    newer message from that person (either direction) passes the
+    marker, so the thread reappears with its full history."""
+    user = current_user()
+    db = get_db()
+    if user_id != user["id"]:
+        row = db.execute(
+            "SELECT MAX(id) AS mid FROM messages WHERE "
+            "(sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?)",
+            (user["id"], user_id, user_id, user["id"])).fetchone()
+        mid = (row["mid"] or 0) if row else 0
+        if mid:
+            existing = db.execute(
+                "SELECT id FROM hidden_chats WHERE user_id = ? AND other_id = ?",
+                (user["id"], user_id)).fetchone()
+            if existing:
+                db.execute("UPDATE hidden_chats SET hidden_up_to_id = ? "
+                           "WHERE user_id = ? AND other_id = ?",
+                           (mid, user["id"], user_id))
+            else:
+                db.execute("INSERT INTO hidden_chats (user_id, other_id, hidden_up_to_id) "
+                           "VALUES (?,?,?)", (user["id"], user_id, mid))
+            db.commit()
+    return redirect(url_for("messages"))
+
+
+@app.route("/messages/group/<int:group_id>/leave", methods=["POST"])
+@login_required
+def group_leave(group_id):
+    """Delete a group chat = leave the group. The leaver's membership
+    and read marker go — the same end-state as the creator removing
+    them — while their past messages stay in the thread under their
+    name. If the creator leaves, the group carries on unchanged
+    (nobody inherits manage rights). If the last member leaves, the
+    empty group and its messages are deleted outright."""
+    user = current_user()
+    db = get_db()
+    member = db.execute(
+        "SELECT user_id FROM group_members WHERE group_id = ? AND user_id = ?",
+        (group_id, user["id"])).fetchone()
+    if not member:
+        return redirect(url_for("messages"))
+    db.execute("DELETE FROM group_members WHERE group_id = ? AND user_id = ?",
+               (group_id, user["id"]))
+    db.execute("DELETE FROM group_reads WHERE group_id = ? AND user_id = ?",
+               (group_id, user["id"]))
+    remaining = db.execute(
+        "SELECT COUNT(*) AS n FROM group_members WHERE group_id = ?",
+        (group_id,)).fetchone()["n"]
+    if remaining == 0:
+        db.execute("DELETE FROM group_messages WHERE group_id = ?", (group_id,))
+        db.execute("DELETE FROM group_reads WHERE group_id = ?", (group_id,))
+        db.execute("DELETE FROM group_conversations WHERE id = ?", (group_id,))
+    db.commit()
+    return redirect(url_for("messages"))
 
 
 @app.route("/api/messages/group/<int:group_id>/updates")
