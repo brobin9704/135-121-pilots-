@@ -1958,7 +1958,7 @@ input:disabled{opacity:.55}
 .mc-menu[hidden]{display:none}
 .mc-menu-item{display:block;width:100%;box-sizing:border-box;text-align:left;padding:9px 11px;font-size:14px;font-weight:700;color:#f2f8ff;text-decoration:none;background:none;border:0;border-radius:9px;cursor:pointer;font-family:inherit}
 .mc-menu-item:hover{background:rgba(79,195,255,.12)}
-.mc-menu-danger{color:#ff8f8f;border-top:1px solid rgba(79,195,255,.15);border-radius:0 0 9px 9px;margin-top:2px}
+.mc-menu-danger{color:#ff8f8f}
 .mc-dialog-back{position:fixed;inset:0;z-index:1300;background:rgba(2,12,24,.66);display:flex;align-items:center;justify-content:center;padding:18px;box-sizing:border-box}
 .mc-dialog-back[hidden]{display:none}
 .mc-dialog{background:#0a2c50;border:1px solid rgba(79,195,255,.4);border-radius:16px;padding:20px 18px;max-width:400px;width:100%;text-align:center;box-shadow:0 24px 60px rgba(0,10,30,.5);box-sizing:border-box}
@@ -2151,7 +2151,7 @@ html.light .mc-kebab:hover,html.light .mc-kebab.open{background:#e2e8f0;color:#0
 html.light .mc-menu{background:#fff;border-color:#cbd5e1;box-shadow:0 10px 24px rgba(12,37,49,.18)}
 html.light .mc-menu-item{color:#0c2531}
 html.light .mc-menu-item:hover{background:#f1f5f9}
-html.light .mc-menu-danger{color:#dc2626;border-top-color:#e2e8f0}
+html.light .mc-menu-danger{color:#dc2626}
 html.light .mc-dialog{background:#fff;border-color:#cbd5e1;box-shadow:0 24px 60px rgba(12,37,49,.25)}
 html.light .mc-dialog-title{color:#0c2531}
 html.light .mc-dialog-body{color:#475569}
@@ -8115,7 +8115,6 @@ filter();
 
 MC_CHAT_MENU_HTML = """
 <div class="mc-menu" id="mc_menu" hidden>
-<a class="mc-menu-item" id="mc_menu_open" href="#">Open chat</a>
 <button type="button" class="mc-menu-item mc-menu-danger" id="mc_menu_delete">🗑 Delete chat</button>
 </div>
 <div class="mc-dialog-back" id="mc_dlg_back" hidden>
@@ -8135,7 +8134,7 @@ MC_CHAT_MENU_HTML = """
 
 MC_CHAT_MENU_JS = """
 <script>(function(){
-var menu=document.getElementById("mc_menu"),openA=document.getElementById("mc_menu_open"),
+var menu=document.getElementById("mc_menu"),
 delB=document.getElementById("mc_menu_delete"),
 back=document.getElementById("mc_dlg_back"),form=document.getElementById("mc_dlg_form"),
 title=document.getElementById("mc_dlg_title"),body=document.getElementById("mc_dlg_body"),
@@ -8152,7 +8151,6 @@ closeMenu();
 cur={kind:btn.getAttribute("data-kind"),url:btn.getAttribute("data-url"),
 name:btn.getAttribute("data-title")||"",creator:btn.getAttribute("data-creator")==="1"};
 curBtn=btn;btn.classList.add("open");
-openA.setAttribute("href",cur.url);
 menu.hidden=false;
 var r=btn.getBoundingClientRect();
 menu.style.top=Math.max(8,Math.min(r.bottom+6,window.innerHeight-menu.offsetHeight-10))+"px";
