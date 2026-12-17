@@ -899,14 +899,24 @@ def checkin_label(c):
     parts += [c["airport_code"], c["city"]]
     return " · ".join(esc(p) for p in parts if p)
 
-def search_saved_reviews(kind, query, scope, user):
-    """Every word in the query must match somewhere in the haystack."""
+def search_saved_reviews(kind, query, scope, user, mode="contains"):
+    """Every word in the query must match somewhere in the haystack.
+
+    With mode="exact", a review matches only when its place name starts
+    with exactly the typed text (the results filter's Exact name rule);
+    matches in other fields do not count."""
     rows = get_db().execute(
         """SELECT r.*, u.name AS author FROM reviews r JOIN users u ON u.id = r.user_id
            WHERE r.kind = ? ORDER BY r.created_at DESC, r.id DESC""", (kind,)
     ).fetchall()
     words = [w.lower() for w in (query or "").split() if w.strip()]
+    exact_q = " ".join((query or "").lower().split())
     def matches(row):
+        if mode == "exact":
+            if not exact_q:
+                return True
+            name = " ".join((row["place_name"] or "").lower().split())
+            return name.startswith(exact_q)
         if not words:
             return True
         hay = " ".join([
@@ -3398,8 +3408,10 @@ def place_aggregates(rows):
     out.sort(key=lambda x: (-x["avg"], -x["n"], x["name"].lower()))
     return out
 
-def saved_reviews_section(kind, user, q, scope, sort="new", tag=""):
-    in_results, all_results, checkin = search_saved_reviews(kind, q, scope, user)
+def saved_reviews_section(kind, user, q, scope, sort="new", tag="", mode="contains"):
+    if mode not in ("contains", "exact"):
+        mode = "contains"
+    in_results, all_results, checkin = search_saved_reviews(kind, q, scope, user, mode)
     label = "hotel" if kind == "hotel" else "restaurant"
     if not checkin:
         return (f'<div class="card"><h2>Saved pilot {label} reviews</h2>'
@@ -3420,7 +3432,7 @@ def saved_reviews_section(kind, user, q, scope, sort="new", tag=""):
         in_results = sorted(in_results,
                             key=lambda r: (-(_safety_val(r) or 0), -(r["id"] or 0)))
     def _qs(**kw):
-        base = {"q": q or "", "scope": scope, "sort": sort, "tag": tag}
+        base = {"q": q or "", "scope": scope, "sort": sort, "tag": tag, "mode": mode}
         base.update(kw)
         return "?" + urllib.parse.urlencode({k: v for k, v in base.items() if v})
     other_count = 0
@@ -3455,6 +3467,31 @@ def saved_reviews_section(kind, user, q, scope, sort="new", tag=""):
              + ("".join(review_card(r, user) for r in in_results)
                 or '<p class="muted">No saved reviews match yet.</p>')
              + '</div>')
+    help_contains = ("Searches pilot reviews saved in this app — place name, airport code, "
+                     "city, phone, address, notes, and tags. Every word must match somewhere.")
+    help_exact = ("Searches pilot reviews saved in this app — only places whose name "
+                  "starts with exactly what you type.")
+    help_text = help_exact if mode == "exact" else help_contains
+    def _pill_style(m):
+        base = "width:auto;cursor:pointer;min-height:40px"
+        if mode == m:
+            return f' style="{base};background:#0369a1;color:#fff;border-color:#0369a1"'
+        return f' style="{base}"'
+    sv_js = ("<script>(function(){"
+             "var hidden=document.getElementById('sv_mode');if(!hidden)return;"
+             "var help=document.getElementById('sv_mode_help');"
+             "var btns=document.querySelectorAll('.sv-mode');"
+             "var texts={contains:" + json.dumps(help_contains)
+             + ",exact:" + json.dumps(help_exact) + "};"
+             "function paint(){for(var i=0;i<btns.length;i++){"
+             "var on=btns[i].getAttribute('data-mode')===hidden.value;"
+             "btns[i].style.background=on?'#0369a1':'';"
+             "btns[i].style.color=on?'#fff':'';"
+             "btns[i].style.borderColor=on?'#0369a1':'';}"
+             "if(help)help.textContent=texts[hidden.value]||texts.contains;}"
+             "for(var b=0;b<btns.length;b++){btns[b].addEventListener('click',function(){"
+             "hidden.value=this.getAttribute('data-mode');paint();});}"
+             "paint();})();</script>")
     return f"""
       <div class="card"><h2>Search saved pilot {label} reviews</h2>
       <form method="get"><label>Search saved pilot {label} reviews</label>
@@ -3462,9 +3499,11 @@ def saved_reviews_section(kind, user, q, scope, sort="new", tag=""):
       <input type="hidden" name="scope" value="{esc(scope)}">
       <input type="hidden" name="sort" value="{esc(sort)}">
       <input type="hidden" name="tag" value="{esc(tag)}">
-      <button type="submit">Search</button></form>
-      <p class="muted">Searches pilot reviews saved in this app — place name, airport code, city, phone, address, notes, and tags. Every word must match somewhere.</p>
-      {scope_links}{sort_links}{tag_html}</div>{top_html}{hint}{cards}"""
+      <input type="hidden" name="mode" id="sv_mode" value="{esc(mode)}">
+      <button type="submit">Search</button>
+      <p style="line-height:2.2;margin:2px 0"><button type="button" class="tag sv-mode" data-mode="contains"{_pill_style("contains")}>Name contains</button> <button type="button" class="tag sv-mode" data-mode="exact"{_pill_style("exact")}>Exact name</button></p></form>
+      <p class="muted" id="sv_mode_help">{help_text}</p>
+      {scope_links}{sort_links}{tag_html}</div>{top_html}{hint}{cards}{sv_js}"""
 
 # ---------------------------------------------------------------- auth
 @app.route("/register", methods=["GET", "POST"])
@@ -6952,9 +6991,10 @@ def hotels():
     scope = request.args.get("scope", "in")
     sort = request.args.get("sort", "new")
     tag = request.args.get("tag", "")
+    mode = request.args.get("mode", "contains")
     card, data, _ = at_location_section("hotel", user)
     ext = external_results_html("hotel", data, user) if data else ""
-    body = card + ext + saved_reviews_section("hotel", user, q, scope, sort, tag)
+    body = card + ext + saved_reviews_section("hotel", user, q, scope, sort, tag, mode=mode)
     return page("Hotels", user, body)
 
 @app.route("/restaurants", methods=["GET", "POST"])
@@ -6965,9 +7005,10 @@ def restaurants():
     scope = request.args.get("scope", "in")
     sort = request.args.get("sort", "new")
     tag = request.args.get("tag", "")
+    mode = request.args.get("mode", "contains")
     card, data, _ = at_location_section("restaurant", user)
     ext = external_results_html("restaurant", data, user) if data else ""
-    body = card + ext + saved_reviews_section("restaurant", user, q, scope, sort, tag)
+    body = card + ext + saved_reviews_section("restaurant", user, q, scope, sort, tag, mode=mode)
     return page("Restaurants", user, body)
 
 # ---------------------------------------------------------------- friends
