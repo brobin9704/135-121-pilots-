@@ -4115,7 +4115,8 @@ def my_reviews():
     tab_defs = [("all", "All", len(rows)),
                 ("hotel", "Hotels", counts.get("hotel", 0)),
                 ("restaurant", "Restaurants", counts.get("restaurant", 0)),
-                ("attraction", "Attractions", counts.get("attraction", 0))]
+                ("attraction", "Attractions", counts.get("attraction", 0)),
+                ("fbo", "FBOs", counts.get("fbo", 0))]
     tabs_html = "".join(
         f'<button type="button" class="tag mr-tab" data-filter="{k}" '
         f'style="width:auto;cursor:pointer;min-height:40px">{esc(label)} ({n})</button>'
