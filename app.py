@@ -3138,7 +3138,6 @@ RESULT_SEARCH_JS = """
   var box = document.getElementById("result_search");
   if(!box) return;
   var list = document.getElementById("result_list");
-  var cards = list ? list.querySelectorAll(".result-card") : [];
   var saved = document.querySelectorAll("#saved_list .review-card");
   var count = document.getElementById("result_count");
   var none = document.getElementById("result_none");
@@ -3152,47 +3151,132 @@ RESULT_SEARCH_JS = """
       modeBtns[i].style.borderColor = on ? "#0369a1" : "";
     }
   }
-  function run(){
-    var q = box.value.trim().toLowerCase().replace(/\s+/g, " ");
-    var words = q ? q.split(" ") : [];
-    function hit(el){
-      var name = (el.getAttribute("data-name") || "").trim().toLowerCase().replace(/\s+/g, " ");
-      if(mode === "exact"){
-        return !q || name.indexOf(q) === 0;
-      }
-      for(var w = 0; w < words.length; w++){
-        if(name.indexOf(words[w]) < 0) return false;
-      }
-      return true;
+  function norm(s){
+    return (s || "").trim().toLowerCase().replace(/\s+/g, " ");
+  }
+  function hitName(name, q, words){
+    if(mode === "exact"){
+      return !q || name.indexOf(q) === 0;
     }
+    for(var w = 0; w < words.length; w++){
+      if(name.indexOf(words[w]) < 0) return false;
+    }
+    return true;
+  }
+  // Saved pilot reviews are fully rendered server-side: filter in place,
+  // in lockstep with the results filter (unchanged behavior).
+  function runSaved(q, words){
     for(var s = 0; s < saved.length; s++){
-      saved[s].style.display = hit(saved[s]) ? "" : "none";
+      saved[s].style.display = hitName(norm(saved[s].getAttribute("data-name")), q, words) ? "" : "none";
     }
-    if(!cards.length){
-      if(count)count.textContent="";
-      if(none)none.style.display="none";
-      return;
-    }
-    var shown = 0;
-    for(var i = 0; i < cards.length; i++){
-      var h = hit(cards[i]);
-      cards[i].style.display = h ? "" : "none";
-      if(h) shown++;
-    }
-    var isFbo = list && list.querySelector(".fbo-list");
-    if(count) count.textContent = q ? ("Showing " + shown + " of " + cards.length + " places") : (isFbo ? "" : (cards.length + " places"));
-    if(none) none.style.display = shown === 0 ? "" : "none";
   }
-  for(var b = 0; b < modeBtns.length; b++){
-    modeBtns[b].addEventListener("click", function(){
-      mode = this.getAttribute("data-mode");
-      paintModes();
-      run();
-    });
+  function wire(run){
+    for(var b = 0; b < modeBtns.length; b++){
+      modeBtns[b].addEventListener("click", function(){
+        mode = this.getAttribute("data-mode");
+        paintModes();
+        run();
+      });
+    }
+    paintModes();
+    box.addEventListener("input", run);
   }
-  paintModes();
-  box.addEventListener("input", run);
-  run();
+  var dataEl = document.getElementById("result_data");
+  var data = null;
+  if(dataEl){
+    try{ data = JSON.parse(dataEl.textContent); }catch(e){ data = null; }
+  }
+  if(!data || !data.cards || !data.cards.length){
+    // Legacy path: small result sets and the FBO list render in full
+    // server-side — filter the DOM cards directly, as before.
+    var cards = list ? list.querySelectorAll(".result-card") : [];
+    function run(){
+      var q = norm(box.value);
+      var words = q ? q.split(" ") : [];
+      runSaved(q, words);
+      if(!cards.length){
+        if(count)count.textContent="";
+        if(none)none.style.display="none";
+        return;
+      }
+      var shown = 0;
+      for(var i = 0; i < cards.length; i++){
+        var h = hitName(norm(cards[i].getAttribute("data-name")), q, words);
+        cards[i].style.display = h ? "" : "none";
+        if(h) shown++;
+      }
+      var isFbo = list && list.querySelector(".fbo-list");
+      if(count) count.textContent = q ? ("Showing " + shown + " of " + cards.length + " places") : (isFbo ? "" : (cards.length + " places"));
+      if(none) none.style.display = shown === 0 ? "" : "none";
+    }
+    wire(run);
+    run();
+    return;
+  }
+  // Chunked path: the full result set is in `data`; only the first chunk
+  // is in the DOM. Filtering applies to the full data and re-renders from
+  // the filtered set; scrolling appends further chunks of the current view.
+  var CHUNK = 50;
+  var allNames = [];
+  for(var n = 0; n < data.names.length; n++) allNames.push(norm(data.names[n]));
+  var allCards = data.cards;
+  var view = [];
+  for(var v = 0; v < allCards.length; v++) view.push(v);
+  var rendered = list ? list.querySelectorAll(".result-card").length : 0;
+  var sentinel = document.getElementById("result_more");
+  function appendChunk(){
+    if(!list) return;
+    var end = Math.min(rendered + CHUNK, view.length);
+    if(end <= rendered) return;
+    var html = "";
+    for(var i = rendered; i < end; i++) html += allCards[view[i]];
+    var t = document.createElement("template");
+    t.innerHTML = html;
+    list.appendChild(t.content);
+    rendered = end;
+  }
+  function pump(){
+    // Append chunks while the sentinel is near the viewport (also covers
+    // tall screens where the first chunk does not fill the page).
+    var guard = 0;
+    while(sentinel && rendered < view.length && guard < 40){
+      var rect = sentinel.getBoundingClientRect();
+      if(rect.top > window.innerHeight + 1200) break;
+      appendChunk();
+      guard++;
+    }
+  }
+  if("IntersectionObserver" in window && sentinel){
+    var io = new IntersectionObserver(function(entries){
+      if(entries[0].isIntersecting) pump();
+    }, {rootMargin: "1200px"});
+    io.observe(sentinel);
+  }
+  var scrollTick = false;
+  window.addEventListener("scroll", function(){
+    if(scrollTick) return;
+    scrollTick = true;
+    window.requestAnimationFrame(function(){ scrollTick = false; pump(); });
+  }, {passive: true});
+  window.addEventListener("resize", pump);
+  function run(){
+    var q = norm(box.value);
+    var words = q ? q.split(" ") : [];
+    runSaved(q, words);
+    view = [];
+    for(var i = 0; i < allNames.length; i++){
+      if(hitName(allNames[i], q, words)) view.push(i);
+    }
+    if(list) list.innerHTML = "";
+    rendered = 0;
+    appendChunk();
+    if(count) count.textContent = q ? ("Showing " + view.length + " of " + allCards.length + " places") : (allCards.length + " places");
+    if(none) none.style.display = view.length === 0 ? "" : "none";
+    pump();
+  }
+  wire(run);
+  if(count) count.textContent = allCards.length + " places";
+  pump();
 })();
 </script>
 """
@@ -6899,6 +6983,23 @@ _PHONE_SVG = ('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.62 10.79c
 _NAV_SVG = ('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.71 11.29l-9-9C12.53 2.11 12.28 2 12 2c-.28 0-.53.11-.71.29l-9 9C2.11 11.47 2 11.72 2 12c0 .28.11.53.29.71l9 9c.18.18.43.29.71.29.28 0 .53-.11.71-.29l9-9c.18-.18.29-.43.29-.71 0-.28-.11-.53-.29-.71zM14 14.5V12h-4v3H8v-4c0-.55.45-1 1-1h5V7.5l3.5 3.5-3.5 3.5z"/></svg>')
 
 
+RESULT_CHUNK = 50        # cards rendered server-side / appended per scroll chunk
+RESULT_MARKER_CAP = 100  # results map plots at most this many place markers
+
+
+def _yelp_ms(url):
+    """Yelp photo URLs end in a size variant (o.jpg = the original, often
+    ~750x1000 and 2-3 MB decoded). Card heroes display at 158px tall, so
+    serve Yelp's 348px ms.jpg variant instead — roughly 9x less decoded
+    memory per photo. Non-Yelp URLs pass through untouched. Applied at
+    render time so already-cached result sets benefit too."""
+    if url and "yelpcdn.com" in url:
+        head, _, tail = url.partition("?")
+        if head.endswith("/o.jpg"):
+            return head[:-len("o.jpg")] + "ms.jpg" + (("?" + tail) if tail else "")
+    return url
+
+
 def external_results_html(kind, data, user, with_map=True):
     if kind == "fbo":
         # Only the three search tabs are redesigned — FBO rendering (the
@@ -6923,8 +7024,12 @@ def external_results_html(kind, data, user, with_map=True):
             markers.append({"lat": lat, "lon": lon, "name": "You are here", "you": True})
         else:
             markers.append({"lat": lat, "lon": lon, "name": display})
+    # Cap the map markers: a big-metro search can hold 1,000+ results and
+    # plotting every one as a marker floods the page with thousands of
+    # marker images. The first RESULT_MARKER_CAP results (nearest first,
+    # matching the card numbers) are plenty to orient by.
     markers += [{"lat": r["lat"], "lon": r["lon"], "name": r["name"], "num": i + 1}
-                for i, r in enumerate(results)
+                for i, r in enumerate(results[:RESULT_MARKER_CAP])
                 if r.get("lat") is not None and r.get("lon") is not None]
     map_html = (f'<div class="resultsmap" data-markers="{esc(json.dumps(markers))}"></div>'
                 if markers and with_map else "")
@@ -6933,7 +7038,7 @@ def external_results_html(kind, data, user, with_map=True):
         map_toggle = ('<div style="margin:4px 0"><button type="button" class="map-toggle" '
                       'id="map_toggle" onclick="pccToggleMap()">Hide map</button></div>')
     crew = _crew_for_places(kind, [r["name"] for r in results], user)
-    cards = ""
+    card_list = []
     for i, r in enumerate(results):
         num = i + 1
         if r.get("lat") is not None and r.get("lon") is not None:
@@ -6966,7 +7071,7 @@ def external_results_html(kind, data, user, with_map=True):
         # Hero: the real per-place photo full-bleed, or an initial placeholder
         # hero for places with no photo. The white distance badge sits on it.
         if r.get("image"):
-            photo_html = (f'<img class="xc-photo" src="{esc(r["image"])}" alt="" loading="lazy">')
+            photo_html = (f'<img class="xc-photo" src="{esc(_yelp_ms(r["image"]))}" alt="" loading="lazy">')
         elif r.get("logo"):
             photo_html = (f'<img class="xc-photo" src="{esc(r["logo"])}" alt="" loading="lazy">')
         else:
@@ -7017,9 +7122,24 @@ def external_results_html(kind, data, user, with_map=True):
                    f'aria-label="Directions" title="Directions">{_NAV_SVG}</a>')
         action_html = (f'<div class="xc-actions">{_attach_button(kind, place, r["name"])}{call_btn}{dir_btn}</div>'
                        f'<a class="xc-addrev" href="{add}">+ Add review</a>')
-        cards += f"""<div class="card result-card xcard" data-name="{esc(r['name'].lower())}">{hero_html}<div class="xc-body"><div class="xc-name">{name_html}</div>
-          {rating_html}{crew_html}{meta_html}{tags_html}{quote_html}{action_html}</div></div>"""
-    return header + map_toggle + map_html + '<div id="result_list">' + cards + '</div>'
+        card_list.append(f"""<div class="card result-card xcard" data-name="{esc(r['name'].lower())}">{hero_html}<div class="xc-body"><div class="xc-name">{name_html}</div>
+          {rating_html}{crew_html}{meta_html}{tags_html}{quote_html}{action_html}</div></div>""")
+    # Chunked rendering: only the first RESULT_CHUNK cards are in the DOM.
+    # Rendering a whole big-metro result set at once (1,273 cards, ~49k DOM
+    # nodes for Wxbee's ATL search) drowned phone WebView renderers until
+    # the app closed. The remaining cards ride along as inert JSON data;
+    # RESULT_SEARCH_JS appends them in chunks as the user scrolls and
+    # filters over the full set from the same data.
+    first = "".join(card_list[:RESULT_CHUNK])
+    store = ""
+    if len(card_list) > RESULT_CHUNK:
+        payload = {"names": [(r["name"] or "").lower() for r in results],
+                   "cards": card_list}
+        store = ('<div id="result_more"></div>'
+                 '<script type="application/json" id="result_data">'
+                 + json.dumps(payload).replace("</", "<\\/") + "</script>")
+    return (header + map_toggle + map_html
+            + '<div id="result_list">' + first + '</div>' + store)
 
 @app.route("/attractions", methods=["GET", "POST"])
 @login_required
