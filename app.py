@@ -6569,17 +6569,34 @@ def _gps_cache_lookup(user_id, kind, lat, lon, radius):
     return None
 
 def _restore_last_search(user_id, kind):
-    """The user's last search for this kind, re-shown on page open
-    (Bobby's ask, 2026-12-10: results stay until he searches again).
-    The stored centre carries its own label ('your current location' or
+    """The user's last search for this kind, re-shown on page open —
+    but only while the user is still checked in at the area the search
+    belongs to (Bobby's rule, 2026-12-18: once you leave an area, its
+    search results clear). Every saved search carries its area
+    (airport + city; a GPS search is saved under the airport nearest
+    the phone when it ran), so the gate is the same airport+city match
+    load_search_cache uses. Checked out, or checked in somewhere else,
+    the saved search is discarded so it can't resurface later. The
+    stored centre carries its own label ('your current location' or
     the airport), so restored results say where they are for; the stored
     airport/city keep the attach buttons pointing at the same place the
     search itself used. Photo-less results restore too — they are valid
-    results (cards render with a placeholder hero), never discarded."""
+    results (cards render with a placeholder hero), never discarded
+    for lacking photos."""
     row = get_db().execute(
         "SELECT radius, centre, results, airport_code, city FROM search_cache WHERE user_id=? AND kind=?",
         (user_id, kind)).fetchone()
-    if not row or not row["centre"]:
+    if not row:
+        return None
+    checkin = current_checkin(user_id)
+    if not checkin or \
+       (row["airport_code"] or "").upper() != (checkin["airport_code"] or "").upper() or \
+       (row["city"] or "").strip().lower() != (checkin["city"] or "").strip().lower():
+        db = get_db()
+        db.execute("DELETE FROM search_cache WHERE user_id=? AND kind=?", (user_id, kind))
+        db.commit()
+        return None
+    if not row["centre"]:
         return None
     try:
         results = json.loads(row["results"] or "[]")
@@ -6596,8 +6613,9 @@ def at_location_section(kind, user):
     """GPS + airport search card. One Search button per source.
     GPS coordinates are used for that one search only — never stored as a
     location, no tracking. A repeat Search at the same spot reuses the
-    cached results, and the last search is re-shown on page open until
-    the user searches again (Bobby's ask, 2026-12-10)."""
+    cached results, and the last search is re-shown on page open while
+    the user is still checked in at that search's area (Bobby's rule,
+    2026-12-18: leaving an area clears its results)."""
     radius = SEARCH_RADIUS[kind]
     data = None
     gps_error = None
