@@ -35,7 +35,7 @@ try:
 except ImportError:
     _PIL_OK = False
 
-from flask import Flask, Response, flash as flask_flash, g, get_flashed_messages, jsonify, redirect, render_template_string, request, session, url_for
+from flask import Flask, Response, abort, flash as flask_flash, g, get_flashed_messages, jsonify, redirect, render_template_string, request, send_file, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 app = Flask(__name__)
@@ -269,6 +269,8 @@ SQLITE_SCHEMA = """
         recipient_id INTEGER NOT NULL REFERENCES users(id),
         body TEXT NOT NULL,
         is_read INTEGER NOT NULL DEFAULT 0,
+        is_voice INTEGER NOT NULL DEFAULT 0,
+        duration REAL,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(sender_id, recipient_id);
@@ -289,6 +291,8 @@ SQLITE_SCHEMA = """
         group_id INTEGER NOT NULL REFERENCES group_conversations(id),
         sender_id INTEGER NOT NULL REFERENCES users(id),
         body TEXT NOT NULL,
+        is_voice INTEGER NOT NULL DEFAULT 0,
+        duration REAL,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_group_messages_group ON group_messages(group_id, id);
@@ -299,6 +303,15 @@ SQLITE_SCHEMA = """
         user_id INTEGER NOT NULL REFERENCES users(id),
         last_read_id INTEGER NOT NULL DEFAULT 0,
         UNIQUE(group_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS message_audio (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        thread TEXT NOT NULL,
+        message_id INTEGER NOT NULL,
+        data TEXT NOT NULL,
+        mime TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(thread, message_id)
     );
     CREATE TABLE IF NOT EXISTS hidden_chats (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -441,6 +454,8 @@ POSTGRES_SCHEMA = """
         recipient_id INTEGER NOT NULL REFERENCES users(id),
         body TEXT NOT NULL,
         is_read INTEGER NOT NULL DEFAULT 0,
+        is_voice INTEGER NOT NULL DEFAULT 0,
+        duration REAL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(sender_id, recipient_id);
@@ -461,6 +476,8 @@ POSTGRES_SCHEMA = """
         group_id INTEGER NOT NULL REFERENCES group_conversations(id),
         sender_id INTEGER NOT NULL REFERENCES users(id),
         body TEXT NOT NULL,
+        is_voice INTEGER NOT NULL DEFAULT 0,
+        duration REAL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_group_messages_group ON group_messages(group_id, id);
@@ -471,6 +488,15 @@ POSTGRES_SCHEMA = """
         user_id INTEGER NOT NULL REFERENCES users(id),
         last_read_id INTEGER NOT NULL DEFAULT 0,
         UNIQUE(group_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS message_audio (
+        id SERIAL PRIMARY KEY,
+        thread TEXT NOT NULL,
+        message_id INTEGER NOT NULL,
+        data TEXT NOT NULL,
+        mime TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        UNIQUE(thread, message_id)
     );
     CREATE TABLE IF NOT EXISTS hidden_chats (
         id SERIAL PRIMARY KEY,
@@ -585,6 +611,10 @@ def init_db():
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_premium INTEGER NOT NULL DEFAULT 0")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_group_create INTEGER NOT NULL DEFAULT 0")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_friend_alert_push INTEGER NOT NULL DEFAULT 0")
+            cur.execute("ALTER TABLE messages ADD COLUMN IF NOT EXISTS is_voice INTEGER NOT NULL DEFAULT 0")
+            cur.execute("ALTER TABLE messages ADD COLUMN IF NOT EXISTS duration REAL")
+            cur.execute("ALTER TABLE group_messages ADD COLUMN IF NOT EXISTS is_voice INTEGER NOT NULL DEFAULT 0")
+            cur.execute("ALTER TABLE group_messages ADD COLUMN IF NOT EXISTS duration REAL")
             # Premium used to be the single is_premium flag; carry its
             # values into the per-option column (idempotent).
             cur.execute("UPDATE users SET premium_group_create = 1 WHERE COALESCE(is_premium, 0) = 1 AND COALESCE(premium_group_create, 0) = 0")
@@ -657,6 +687,12 @@ def init_db():
             db.execute("ALTER TABLE users ADD COLUMN premium_friend_alert_push INTEGER NOT NULL DEFAULT 0")
         except sqlite3.OperationalError:
             pass  # column already exists
+        for _tbl in ("messages", "group_messages"):
+            for _col, _typ in (("is_voice", "INTEGER NOT NULL DEFAULT 0"), ("duration", "REAL")):
+                try:
+                    db.execute(f"ALTER TABLE {_tbl} ADD COLUMN {_col} {_typ}")
+                except sqlite3.OperationalError:
+                    pass  # column already exists
         # Carry the old single Premium flag into the per-option column.
         db.execute("UPDATE users SET premium_group_create = 1 WHERE COALESCE(is_premium, 0) = 1 AND COALESCE(premium_group_create, 0) = 0")
         for _col in ("phone", "address", "lat", "lon"):
@@ -2024,6 +2060,32 @@ input:disabled{opacity:.55}
 .mc-send{flex:0 0 auto;width:44px;height:44px;border-radius:50%;border:0;background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 6px 16px rgba(0,134,232,.35);padding:0}
 .mc-send:disabled{opacity:.35;box-shadow:none;cursor:default}
 .mc-send svg{width:20px;height:20px;fill:#fff;margin-left:2px}
+.mc-mic{flex:0 0 auto;width:44px;height:44px;border-radius:50%;border:1px solid rgba(120,190,255,.35);background:rgba(6,34,64,.82);font-size:19px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+.mc-mic:active{background:rgba(14,80,140,.9)}
+.mc-voice{display:flex;align-items:center;gap:10px;min-width:200px;padding:8px 12px}
+.mc-vplay{flex:0 0 auto;width:34px;height:34px;border-radius:50%;border:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:13px;padding:0 0 0 2px;color:inherit}
+.mc-vplay.pause{padding-left:0;font-size:11px}
+.mc-bubble.mine .mc-vplay{background:#fff;color:#0284c7}
+.mc-bubble.theirs .mc-vplay{background:#4fc3ff;color:#04223f}
+.mc-vwave{display:flex;align-items:center;gap:2px;height:26px;flex:1}
+.mc-vwave i{flex:0 0 3px;border-radius:2px;background:rgba(255,255,255,.45)}
+.mc-bubble.theirs .mc-vwave i{background:rgba(160,205,245,.45)}
+.mc-vwave i.on{background:#fff}
+.mc-bubble.theirs .mc-vwave i.on{background:#4fc3ff}
+.mc-vdur{font-size:12.5px;font-weight:700;min-width:30px;text-align:right}
+.mc-recbar{display:flex;align-items:center;gap:10px;max-width:860px;margin:0 auto}
+.mc-recbar[hidden]{display:none}
+.mc-recdot{flex:0 0 auto;width:11px;height:11px;border-radius:50%;background:#f87171;animation:mcpulse 1.1s ease-in-out infinite}
+.mc-recdot.ready{animation:none;opacity:.45}
+@keyframes mcpulse{0%,100%{opacity:1}50%{opacity:.25}}
+.mc-rectime{font-size:14.5px;font-weight:700;color:#f2f8ff;min-width:38px}
+.mc-recwave{display:flex;align-items:center;gap:2px;height:26px;flex:1;overflow:hidden}
+.mc-recwave i{flex:0 0 3px;border-radius:2px;background:#4fc3ff;height:20%}
+.mc-recbtn{flex:0 0 auto;width:40px;height:40px;border-radius:50%;border:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:15px;padding:0;color:inherit}
+.mc-rec-cancel{background:rgba(255,255,255,.14);color:#f2f8ff}
+.mc-rec-send{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff;box-shadow:0 6px 16px rgba(0,134,232,.35);padding-left:3px}
+.mc-verr{max-width:860px;margin:0 auto 8px;font-size:13px;font-weight:600;color:#f87171}
+.mc-verr[hidden]{display:none}
 .mc-composer-foot{display:flex;justify-content:space-between;gap:10px;max-width:860px;margin:6px auto 0;font-size:11.5px;font-weight:700;color:#a9cdec}
 .mc-count.warn{color:#fbbf24}
 .mc-count.over{color:#f87171}
@@ -2177,6 +2239,13 @@ html.light .mc-dialog-title{color:#0c2531}
 html.light .mc-dialog-body{color:#475569}
 html.light .mc-dialog-cancel{background:#f1f5f9;border-color:#cbd5e1;color:#0c2531}
 html.light .mc-composer textarea{background:#fff;color:#0c2531;border-color:#cbd5e1}
+html.light .mc-mic{background:#fff;border-color:#cbd5e1}
+html.light .mc-bubble.theirs .mc-vwave i{background:rgba(2,90,160,.28)}
+html.light .mc-bubble.theirs .mc-vwave i.on{background:#0284c7}
+html.light .mc-bubble.theirs .mc-vplay{background:#0284c7;color:#fff}
+html.light .mc-rectime{color:#0c2531}
+html.light .mc-rec-cancel{background:#e2e8f0;color:#0c2531}
+html.light .mc-verr{color:#dc2626}
 html.light .mc-count.warn{color:#d97706}
 html.light .mc-count.over{color:#dc2626}
 html.light .topbar{background:rgba(233,242,238,.92);border-bottom-color:#cbd5e1}
@@ -8334,12 +8403,15 @@ else if(state==="read"){s.className="mc-read";s.textContent="\\u2713\\u2713 Read
 else if(state==="failed"){s.className="mc-failed";s.textContent="Failed \\u00b7 Tap to retry";}
 mt.appendChild(s);
 }
-function makeRow(mid,mine,body,ava){
+function makeRow(mid,mine,body,ava,voice){
 var row=document.createElement("div");
 row.className="mc-row"+(mine?" mine":"")+" tail";
 row.setAttribute("data-mid",mid);
 if(!mine){var tv=document.createElement("span");tv.className="mc-tava";tv.innerHTML=ava||"";row.appendChild(tv);}
-var bub=document.createElement("div");bub.className="mc-bubble "+(mine?"mine":"theirs");bub.textContent=body;row.appendChild(bub);
+var bub;
+if(voice&&window.mcVoiceBubble){bub=window.mcVoiceBubble(mine,voice);}
+else{bub=document.createElement("div");bub.className="mc-bubble "+(mine?"mine":"theirs");bub.textContent=body;}
+row.appendChild(bub);
 return row;
 }
 function makeMeta(mid,mine,clock){
@@ -8390,7 +8462,7 @@ if(sameRun){
 var meta=metaFor(lastRow.getAttribute("data-mid"));
 lastRow.classList.remove("tail");
 if(!msg.mine){var av=lastRow.querySelector(".mc-tava");if(av){var gh=document.createElement("span");gh.className="mc-ghost";av.parentNode.replaceChild(gh,av);}}
-var row=makeRow(msg.id,msg.mine,msg.body,msg.ava);
+var row=makeRow(msg.id,msg.mine,msg.body,msg.ava,msg.voice);
 if(meta){meta.setAttribute("data-mid",msg.id);m.insertBefore(row,meta);}
 else{m.appendChild(row);m.appendChild(makeMeta(msg.id,msg.mine,msg.clock));}
 if(msg.mine)setState(row,msg.read?"read":"sent",msg.clock);
@@ -8398,7 +8470,7 @@ else{var ck=meta?meta.querySelector(".mc-clock"):null;if(ck)ck.textContent=msg.c
 return;
 }
 if(msg.mine)stripReceipt();
-var row2=makeRow(msg.id,msg.mine,msg.body,msg.ava);
+var row2=makeRow(msg.id,msg.mine,msg.body,msg.ava,msg.voice);
 m.appendChild(row2);m.appendChild(makeMeta(msg.id,msg.mine,msg.clock));
 if(msg.mine)setState(row2,msg.read?"read":"sent",msg.clock);
 }
@@ -8409,7 +8481,8 @@ var wasBottom=nearBottom(),changed=false;
 if(m.querySelector('.mc-row[data-mid="'+msg.id+'"]')){if(msg.id>lastId)lastId=msg.id;return;}
 if(msg.mine){
 var trows=m.querySelectorAll('.mc-row.mine[data-mid^="tmp"]'),adopted=false;
-for(var i=0;i<trows.length;i++){var b=trows[i].querySelector(".mc-bubble");if(b&&b.textContent===msg.body){confirmRow(trows[i],msg.id,msg.clock);adopted=true;break;}}
+if(msg.voice){for(var i=0;i<trows.length;i++){if(trows[i].querySelector(".mc-voice")){confirmRow(trows[i],msg.id,msg.clock);adopted=true;break;}}}
+if(!adopted)for(var i=0;i<trows.length;i++){var b=trows[i].querySelector(".mc-bubble");if(b&&!b.classList.contains("mc-voice")&&b.textContent===msg.body){confirmRow(trows[i],msg.id,msg.clock);adopted=true;break;}}
 if(adopted){changed=true;return;}
 }
 appendFromServer(msg);changed=true;
@@ -8435,6 +8508,7 @@ if(!f)return;
 var mt=f.closest(".mc-meta");if(!mt)return;
 var row=m.querySelector('.mc-row[data-mid="'+mt.getAttribute("data-mid")+'"]');
 if(!row)return;
+if(row.querySelector(".mc-voice"))return;
 var text=row.querySelector(".mc-bubble").textContent;
 setState(row,"sending");
 pollOnce(function(){if(row.getAttribute("data-mid").indexOf("tmp")===0)postMessage(row,text);});
@@ -8488,6 +8562,65 @@ def _msg_list_time(dt):
     if d.year == today.year:
         return dt.strftime("%b ") + str(d.day)
     return dt.strftime("%b ") + str(d.day) + dt.strftime(", %Y")
+
+
+VOICE_MESSAGE_BODY = "🎤 Voice message"
+_VOICE_MAX_BYTES = 5 * 1024 * 1024
+_VOICE_MAX_SECONDS = 120.0
+_VOICE_MIMES = {"audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg",
+                "audio/wav", "audio/x-wav", "audio/aac", "audio/x-m4a",
+                "audio/3gpp"}
+
+
+def _fmt_dur(seconds):
+    """Voice-note length as m:ss for the bubble."""
+    try:
+        s = int(round(float(seconds or 0)))
+    except (TypeError, ValueError):
+        s = 0
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def _voice_bubble_html(thread, r, bcls):
+    """Playable voice-note bubble: round play button, waveform bars and
+    the duration — the approved rendition. The bars start as a pattern
+    seeded by the message id; the thread JS swaps in the audio's real
+    peaks the first time the note is played and fills them in as
+    playback progresses. The audio itself is served by message_audio()
+    to thread participants only."""
+    src = url_for("message_audio", thread=thread, message_id=r["id"])
+    seed = int(r["id"]) * 31
+    bars = "".join(
+        f'<i style="height:{28 + ((seed + i * 37) % 68)}%"></i>' for i in range(24))
+    return (f'<div class="mc-bubble {bcls} mc-voice" data-src="{esc(src)}">'
+            f'<button type="button" class="mc-vplay" aria-label="Play voice message">▶</button>'
+            f'<span class="mc-vwave">{bars}</span>'
+            f'<span class="mc-vdur">{_fmt_dur(r["duration"])}</span></div>')
+
+
+def _voice_upload():
+    """Validate a posted voice blob: (raw_bytes, mime, duration) or
+    None. Size-capped server-side; the mime is whatever the browser's
+    MediaRecorder produced (webm/ogg on Chrome/Android, mp4 on
+    Safari/iOS), restricted to audio types browsers actually record."""
+    f = request.files.get("audio")
+    if f is None:
+        return None
+    raw = f.read()
+    if not raw or len(raw) > _VOICE_MAX_BYTES:
+        return None
+    mime = ((f.mimetype or request.form.get("mime") or "")
+            .split(";")[0].strip().lower())
+    if mime not in _VOICE_MIMES:
+        return None
+    try:
+        duration = float(request.form.get("duration") or 0)
+    except (TypeError, ValueError):
+        duration = 0.0
+    duration = min(max(duration, 0.0), _VOICE_MAX_SECONDS + 10.0)
+    if duration <= 0:
+        return None
+    return raw, mime, duration
 
 
 def _msg_loc(user_id, other_id):
@@ -8716,8 +8849,10 @@ def _thread_pane_html(user, db, other):
                 cls = " mine" if mine else ""
                 tcls = " tail" if tail else ""
                 bcls = "mine" if mine else "theirs"
+                bubble = (_voice_bubble_html("dm", r, bcls) if r["is_voice"]
+                          else f'<div class="mc-bubble {bcls}">{esc(r["body"])}</div>')
                 parts.append(f'<div class="mc-row{cls}{tcls}" data-mid="{r["id"]}">{ava}'
-                             f'<div class="mc-bubble {bcls}">{esc(r["body"])}</div></div>')
+                             f'{bubble}</div>')
             receipt = ""
             if run_idx == target_idx:
                 receipt = (' <span class="mc-read">✓✓ Read</span>' if run_rows[-1][0]["is_read"]
@@ -8727,15 +8862,23 @@ def _thread_pane_html(user, db, other):
                          f'<span class="mc-clock">{esc(_msg_clock(run_rows[-1][1]))}</span>{receipt}</div>')
         msgs = "".join(parts)
     composer = (f'<form method="post" class="mc-composer" id="mc_form">'
-                f'<div class="mc-composer-inner">'
+                f'<div class="mc-verr" id="mc_verr" hidden></div>'
+                f'<div class="mc-composer-inner" id="mc_composer_inner">'
                 f'<textarea name="body" id="mc_input" rows="1" maxlength="2000" '
                 f'placeholder="Message…" aria-label="Message"></textarea>'
+                f'<button type="button" class="mc-mic" id="mc_mic" aria-label="Record a voice message">🎤</button>'
                 f'<button type="submit" class="mc-send" id="mc_send" aria-label="Send" disabled>{_MC_SVG_PLANE}</button></div>'
+                f'<div class="mc-recbar" id="mc_recbar" hidden>'
+                f'<span class="mc-recdot" id="mc_recdot"></span>'
+                f'<span class="mc-rectime" id="mc_rectime">0:00</span>'
+                f'<span class="mc-recwave" id="mc_recwave">{"<i></i>" * 18}</span>'
+                f'<button type="button" class="mc-recbtn mc-rec-cancel" id="mc_rec_cancel" aria-label="Discard recording">✕</button>'
+                f'<button type="button" class="mc-recbtn mc-rec-send" id="mc_rec_send" aria-label="Send voice message">➤</button></div>'
                 f'<div class="mc-composer-foot"><span>Enter to send · Shift + Enter for a new line</span>'
                 f'<span class="mc-count" id="mc_count"></span></div></form>')
     last_id = rows[-1]["id"] if rows else 0
     return (f'<div class="mc-thread">{head}'
-            f'<div class="mc-msgs" id="mc_msgs" data-other="{oid}" data-last-id="{last_id}">{msgs}</div>{composer}</div>{MC_THREAD_JS}')
+            f'<div class="mc-msgs" id="mc_msgs" data-other="{oid}" data-last-id="{last_id}">{msgs}</div>{composer}</div>{MC_THREAD_JS}{MC_VOICE_JS}')
 
 
 @app.route("/messages/<int:user_id>", methods=["GET", "POST"])
@@ -8814,6 +8957,10 @@ def conversation_updates(user_id):
         item = {"id": r["id"], "mine": r["sender_id"] == user["id"], "body": r["body"],
                 "clock": _msg_clock(dt), "day": _msg_day_label(dt),
                 "read": bool(r["is_read"])}
+        if r["is_voice"]:
+            item["voice"] = {"duration": r["duration"] or 0,
+                             "src": url_for("message_audio", thread="dm",
+                                            message_id=r["id"])}
         if not item["mine"]:
             item["ava"] = _avatar_html(other["id"], 28)
         out.append(item)
@@ -8822,6 +8969,85 @@ def conversation_updates(user_id):
         "ORDER BY id DESC LIMIT 1", (user["id"], other["id"])).fetchone()
     return jsonify({"messages": out,
                     "own_last_read": bool(last_own and last_own["is_read"])})
+
+
+@app.route("/messages/<int:user_id>/voice", methods=["POST"])
+@login_required
+def conversation_voice(user_id):
+    """Send a voice note in a 1:1 thread. The browser records with
+    MediaRecorder and posts the blob; it is stored as a message row
+    (body = the 🎤 placeholder the inbox preview shows, is_voice set,
+    duration kept on the row) plus its base64 audio in message_audio,
+    served back to the two participants only by message_audio(). The
+    fan-out is the same one a text send uses."""
+    user = current_user()
+    db = get_db()
+    other = db.execute("SELECT id, name FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not other or other["id"] == user["id"] or blocked_either_way(user["id"], other["id"]):
+        return jsonify({"ok": False}), 400
+    parsed = _voice_upload()
+    if parsed is None:
+        return jsonify({"ok": False}), 400
+    raw, mime, duration = parsed
+    if USE_POSTGRES:
+        cur = db.execute("INSERT INTO messages (sender_id, recipient_id, body, is_voice, duration) "
+                         "VALUES (?,?,?,?,?) RETURNING id",
+                         (user["id"], other["id"], VOICE_MESSAGE_BODY, 1, duration))
+        new_msg_id = cur.fetchone()["id"]
+    else:
+        cur = db.execute("INSERT INTO messages (sender_id, recipient_id, body, is_voice, duration) "
+                         "VALUES (?,?,?,?,?)",
+                         (user["id"], other["id"], VOICE_MESSAGE_BODY, 1, duration))
+        new_msg_id = cur.lastrowid
+    db.execute("INSERT INTO message_audio (thread, message_id, data, mime) VALUES ('dm',?,?,?)",
+               (new_msg_id, base64.b64encode(raw).decode(), mime))
+    db.commit()
+    row = db.execute("SELECT created_at FROM messages WHERE id = ?",
+                     (new_msg_id,)).fetchone()
+    dt = _msg_dt(row["created_at"]) if row else None
+    _notify_message_bg({"id": user["id"], "name": user["name"]}, other["id"], VOICE_MESSAGE_BODY,
+                       request.host_url.rstrip("/") + url_for("conversation", user_id=user["id"]))
+    return jsonify({"ok": True, "id": new_msg_id,
+                    "clock": _msg_clock(dt), "day": _msg_day_label(dt),
+                    "duration": duration,
+                    "src": url_for("message_audio", thread="dm", message_id=new_msg_id)})
+
+
+@app.route("/messages/audio/<thread>/<int:message_id>")
+@login_required
+def message_audio(thread, message_id):
+    """Serve a voice note's audio — only to people who can read the
+    thread it belongs to: the two DM participants (with the same
+    block rule the thread page applies), or members of the group.
+    Anyone else gets a 404, as if the note didn't exist."""
+    user = current_user()
+    db = get_db()
+    if thread == "dm":
+        msg = db.execute("SELECT sender_id, recipient_id FROM messages "
+                         "WHERE id = ? AND is_voice = 1", (message_id,)).fetchone()
+        if (not msg or user["id"] not in (msg["sender_id"], msg["recipient_id"])
+                or blocked_either_way(msg["sender_id"], msg["recipient_id"])):
+            abort(404)
+    elif thread == "group":
+        msg = db.execute("SELECT group_id FROM group_messages "
+                         "WHERE id = ? AND is_voice = 1", (message_id,)).fetchone()
+        member = msg and db.execute(
+            "SELECT user_id FROM group_members WHERE group_id = ? AND user_id = ?",
+            (msg["group_id"], user["id"])).fetchone()
+        if not msg or not member:
+            abort(404)
+    else:
+        abort(404)
+    row = db.execute("SELECT data, mime FROM message_audio "
+                     "WHERE thread = ? AND message_id = ?",
+                     (thread, message_id)).fetchone()
+    if not row:
+        abort(404)
+    resp = send_file(io.BytesIO(base64.b64decode(row["data"])),
+                     mimetype=row["mime"], conditional=True,
+                     download_name=f"voice-{message_id}")
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    return resp
 
 GROUP_THREAD_JS = """
 <script>(function(){
@@ -8870,13 +9096,16 @@ else if(state==="sent"){s.className="mc-sent";s.textContent="Sent";}
 else if(state==="failed"){s.className="mc-failed";s.textContent="Failed \u00b7 Tap to retry";}
 mt.appendChild(s);
 }
-function makeRow(mid,mine,body,ava,sender){
+function makeRow(mid,mine,body,ava,sender,voice){
 var row=document.createElement("div");
 row.className="mc-row"+(mine?" mine":"")+" tail";
 row.setAttribute("data-mid",mid);
 row.setAttribute("data-sender",sender||"");
 if(!mine){var tv=document.createElement("span");tv.className="mc-tava";tv.innerHTML=ava||"";row.appendChild(tv);}
-var bub=document.createElement("div");bub.className="mc-bubble "+(mine?"mine":"theirs");bub.textContent=body;row.appendChild(bub);
+var bub;
+if(voice&&window.mcVoiceBubble){bub=window.mcVoiceBubble(mine,voice);}
+else{bub=document.createElement("div");bub.className="mc-bubble "+(mine?"mine":"theirs");bub.textContent=body;}
+row.appendChild(bub);
 return row;
 }
 function makeMeta(mid,mine,clock){
@@ -8930,7 +9159,7 @@ if(sameRun){
 var meta=metaFor(lastRow.getAttribute("data-mid"));
 lastRow.classList.remove("tail");
 if(!msg.mine){var av=lastRow.querySelector(".mc-tava");if(av){var gh=document.createElement("span");gh.className="mc-ghost";av.parentNode.replaceChild(gh,av);}}
-var row=makeRow(msg.id,msg.mine,msg.body,msg.ava,msg.sender_id);
+var row=makeRow(msg.id,msg.mine,msg.body,msg.ava,msg.sender_id,msg.voice);
 if(meta){meta.setAttribute("data-mid",msg.id);m.insertBefore(row,meta);}
 else{m.appendChild(row);m.appendChild(makeMeta(msg.id,msg.mine,msg.clock));}
 if(msg.mine)setState(row,"sent",msg.clock);
@@ -8939,7 +9168,7 @@ return;
 }
 if(msg.mine)stripReceipt();
 if(!msg.mine&&msg.name)m.appendChild(senderLabel(msg.name));
-var row2=makeRow(msg.id,msg.mine,msg.body,msg.ava,msg.sender_id);
+var row2=makeRow(msg.id,msg.mine,msg.body,msg.ava,msg.sender_id,msg.voice);
 m.appendChild(row2);m.appendChild(makeMeta(msg.id,msg.mine,msg.clock));
 if(msg.mine)setState(row2,"sent",msg.clock);
 }
@@ -8950,7 +9179,8 @@ var wasBottom=nearBottom(),changed=false;
 if(m.querySelector('.mc-row[data-mid="'+msg.id+'"]')){if(msg.id>lastId)lastId=msg.id;return;}
 if(msg.mine){
 var trows=m.querySelectorAll('.mc-row.mine[data-mid^="tmp"]'),adopted=false;
-for(var i=0;i<trows.length;i++){var b=trows[i].querySelector(".mc-bubble");if(b&&b.textContent===msg.body){confirmRow(trows[i],msg.id,msg.clock);adopted=true;break;}}
+if(msg.voice){for(var i=0;i<trows.length;i++){if(trows[i].querySelector(".mc-voice")){confirmRow(trows[i],msg.id,msg.clock);adopted=true;break;}}}
+if(!adopted)for(var i=0;i<trows.length;i++){var b=trows[i].querySelector(".mc-bubble");if(b&&!b.classList.contains("mc-voice")&&b.textContent===msg.body){confirmRow(trows[i],msg.id,msg.clock);adopted=true;break;}}
 if(adopted){changed=true;return;}
 }
 appendFromServer(msg);changed=true;
@@ -8972,6 +9202,7 @@ if(!f)return;
 var mt=f.closest(".mc-meta");if(!mt)return;
 var row=m.querySelector('.mc-row[data-mid="'+mt.getAttribute("data-mid")+'"]');
 if(!row)return;
+if(row.querySelector(".mc-voice"))return;
 var text=row.querySelector(".mc-bubble").textContent;
 setState(row,"sending");
 pollOnce(function(){if(row.getAttribute("data-mid").indexOf("tmp")===0)postMessage(row,text);});
@@ -8982,6 +9213,228 @@ if(window.visualViewport){window.visualViewport.addEventListener("resize",functi
 ta.addEventListener("focus",function(){if(stick)setTimeout(mcBottom,300);});
 upd();
 })();</script>"""
+
+
+MC_VOICE_JS = """
+<script>(function(){
+"use strict";
+function fmtDur(s){s=Math.max(0,Math.round(s||0));return Math.floor(s/60)+":"+("0"+(s%60)).slice(-2);}
+window.mcFmtDur=fmtDur;
+var BARH=[42,68,90,55,76,34,88,60,95,48,72,38,84,58,92,44,66,80,36,70,52,86,62,46];
+function buildBubble(mine,voice){
+var bub=document.createElement("div");
+bub.className="mc-bubble "+(mine?"mine":"theirs")+" mc-voice";
+if(voice&&voice.src)bub.setAttribute("data-src",voice.src);
+var btn=document.createElement("button");btn.type="button";btn.className="mc-vplay";btn.setAttribute("aria-label","Play voice message");btn.textContent="\\u25B6";
+var wave=document.createElement("span");wave.className="mc-vwave";
+for(var i=0;i<24;i++){var bar=document.createElement("i");bar.style.height=BARH[i%24]+"%";wave.appendChild(bar);}
+var dur=document.createElement("span");dur.className="mc-vdur";dur.textContent=fmtDur(voice?voice.duration:0);
+bub.appendChild(btn);bub.appendChild(wave);bub.appendChild(dur);
+return bub;
+}
+window.mcVoiceBubble=buildBubble;
+/* ---------------- playback ---------------- */
+var curAudio=null,curBtn=null,actx=null;
+function markProgress(bub,frac){
+if(!bub)return;
+var bars=bub.querySelectorAll(".mc-vwave i"),n=Math.floor(frac*bars.length);
+for(var i=0;i<bars.length;i++)bars[i].classList.toggle("on",i<n);
+}
+function loadPeaks(bub,src){
+if(bub._peaks)return;bub._peaks=1;
+try{
+fetch(src).then(function(r){return r.arrayBuffer();}).then(function(buf){
+actx=actx||new (window.AudioContext||window.webkitAudioContext)();
+return actx.decodeAudioData(buf);
+}).then(function(audio){
+var ch=audio.getChannelData(0),bars=bub.querySelectorAll(".mc-vwave i"),per=Math.max(1,Math.floor(ch.length/bars.length)),step=Math.max(1,Math.floor(per/24));
+for(var i=0;i<bars.length;i++){var mx=0;for(var j=0;j<per;j+=step){var v=Math.abs(ch[i*per+j]||0);if(v>mx)mx=v;}bars[i].style.height=Math.max(14,Math.min(100,Math.round(mx*140)))+"%";}
+}).catch(function(){});
+}catch(err){}
+}
+document.addEventListener("click",function(e){
+var btn=e.target&&e.target.closest?e.target.closest(".mc-vplay"):null;
+if(!btn)return;
+e.preventDefault();
+var bub=btn.closest(".mc-voice");if(!bub)return;
+var src=bub.getAttribute("data-src");if(!src)return;
+if(curAudio&&curBtn===btn){
+if(curAudio.paused){curAudio.play();btn.textContent="\\u275A\\u275A";btn.classList.add("pause");}
+else{curAudio.pause();}
+return;
+}
+if(curAudio){curAudio.pause();if(curBtn){curBtn.textContent="\\u25B6";curBtn.classList.remove("pause");}markProgress(curAudio._bub,0);}
+var au=bub._audio;
+if(!au){
+au=new Audio();au.preload="auto";au.src=src;au._bub=bub;bub._audio=au;
+au.addEventListener("timeupdate",function(){if(au.duration&&isFinite(au.duration))markProgress(bub,au.currentTime/au.duration);});
+au.addEventListener("loadedmetadata",function(){if(isFinite(au.duration)){var d=bub.querySelector(".mc-vdur");if(d)d.textContent=fmtDur(au.duration);}});
+au.addEventListener("ended",function(){btn.textContent="\\u25B6";btn.classList.remove("pause");markProgress(bub,0);if(curAudio===au){curAudio=null;curBtn=null;}});
+au.addEventListener("pause",function(){if(curBtn===btn){btn.textContent="\\u25B6";btn.classList.remove("pause");}});
+loadPeaks(bub,src);
+}
+curAudio=au;curBtn=btn;
+var p=au.play();
+if(p&&p.catch)p.catch(function(){btn.textContent="\\u25B6";btn.classList.remove("pause");});
+btn.textContent="\\u275A\\u275A";btn.classList.add("pause");
+});
+/* ---------------- recording + sending ---------------- */
+var mic=document.getElementById("mc_mic"),msgs=document.getElementById("mc_msgs");
+if(!mic||!msgs)return;
+var inner=document.getElementById("mc_composer_inner"),recbar=document.getElementById("mc_recbar"),
+foot=document.querySelector(".mc-composer-foot"),rtime=document.getElementById("mc_rectime"),
+rdot=document.getElementById("mc_recdot"),rwave=document.getElementById("mc_recwave"),
+rcancel=document.getElementById("mc_rec_cancel"),rsend=document.getElementById("mc_rec_send"),
+verr=document.getElementById("mc_verr");
+var otherId=msgs.getAttribute("data-other"),gid=msgs.getAttribute("data-group"),myId=msgs.getAttribute("data-me");
+var voiceUrl=gid?("/messages/group/"+gid+"/voice"):("/messages/"+otherId+"/voice");
+var MAXSEC=120;
+var state="idle",mr=null,chunks=[],stream=null,startT=0,tickInt=null,recCtx=null,analyser=null,
+pendingMime="",pendingBlob=null,pendingDur=0,stopMode="discard";
+function showErr(msg){if(verr){verr.textContent=msg;verr.hidden=false;}}
+function hideErr(){if(verr){verr.hidden=true;verr.textContent="";}}
+function setRecUI(on){
+recbar.hidden=!on;
+inner.style.display=on?"none":"";
+if(foot)foot.style.display=on?"none":"";
+}
+function cleanupStream(){
+if(stream){stream.getTracks().forEach(function(t){t.stop();});stream=null;}
+if(recCtx){try{recCtx.close();}catch(e){}recCtx=null;analyser=null;}
+}
+function stopTick(){if(tickInt){clearInterval(tickInt);tickInt=null;}}
+function startRec(){
+hideErr();
+if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||!window.MediaRecorder){
+showErr("Voice messages aren\\u2019t available in this browser or app.");return;
+}
+navigator.mediaDevices.getUserMedia({audio:true}).then(function(st){
+stream=st;chunks=[];
+var mimes=["audio/webm;codecs=opus","audio/webm","audio/mp4","audio/ogg;codecs=opus","audio/ogg","audio/mpeg"],mt="";
+for(var i=0;i<mimes.length;i++){if(window.MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported(mimes[i])){mt=mimes[i];break;}}
+try{mr=mt?new MediaRecorder(st,{mimeType:mt}):new MediaRecorder(st);}
+catch(e){try{mr=new MediaRecorder(st);}catch(e2){cleanupStream();showErr("Voice recording isn\\u2019t available here.");return;}}
+pendingMime=(mr.mimeType||mt||"audio/webm").split(";")[0];
+mr.ondataavailable=function(ev){if(ev.data&&ev.data.size)chunks.push(ev.data);};
+mr.onstop=onStopped;
+state="recording";stopMode="discard";
+mr.start(250);
+startT=Date.now();rtime.textContent="0:00";
+if(rdot)rdot.classList.remove("ready");
+setRecUI(true);
+try{
+recCtx=new (window.AudioContext||window.webkitAudioContext)();
+var srcNode=recCtx.createMediaStreamSource(st);
+analyser=recCtx.createAnalyser();analyser.fftSize=64;srcNode.connect(analyser);
+}catch(e){analyser=null;}
+tickInt=setInterval(tick,120);
+}).catch(function(err){
+cleanupStream();
+if(err&&(err.name==="NotAllowedError"||err.name==="SecurityError"))showErr("Microphone access was blocked \\u2014 allow the mic for this site to send a voice message.");
+else showErr("Couldn\\u2019t reach the microphone. Check it\\u2019s available and try again.");
+});
+}
+var waveData=new Uint8Array(32);
+function tick(){
+var elapsed=(Date.now()-startT)/1000;
+rtime.textContent=fmtDur(elapsed);
+var bars=rwave?rwave.querySelectorAll("i"):[],level=0.3;
+if(analyser){analyser.getByteFrequencyData(waveData);var sum=0;for(var i=0;i<waveData.length;i++)sum+=waveData[i];level=Math.min(1,(sum/waveData.length)/110);}
+for(var j=0;j<bars.length;j++){
+var h=analyser?(12+Math.abs(Math.sin(j*1.7+elapsed*7))*(18+level*68)):(16+Math.random()*46);
+bars[j].style.height=Math.min(100,h)+"%";
+}
+if(elapsed>=MAXSEC)finishRec("ready");
+}
+function finishRec(mode){
+if(state!=="recording"||!mr)return;
+stopMode=mode;
+try{mr.stop();}catch(e){onStopped();}
+}
+function onStopped(){
+if(state!=="recording")return;
+var dur=Math.min((Date.now()-startT)/1000,MAXSEC);
+stopTick();cleanupStream();
+var blob=new Blob(chunks,{type:pendingMime});chunks=[];mr=null;
+if(stopMode==="send"&&blob.size){
+state="idle";setRecUI(false);
+uploadVoice(blob,pendingMime,dur);
+}else if(stopMode==="ready"&&blob.size){
+state="ready";pendingBlob=blob;pendingDur=dur;
+if(rdot)rdot.classList.add("ready");
+}else{
+state="idle";pendingBlob=null;setRecUI(false);
+}
+}
+mic.addEventListener("click",function(){if(state==="idle")startRec();});
+rcancel.addEventListener("click",function(){
+if(state==="recording")finishRec("discard");
+else if(state==="ready"){state="idle";pendingBlob=null;setRecUI(false);}
+});
+rsend.addEventListener("click",function(){
+if(state==="recording")finishRec("send");
+else if(state==="ready"&&pendingBlob){var b=pendingBlob,d=pendingDur;state="idle";pendingBlob=null;setRecUI(false);uploadVoice(b,pendingMime,d);}
+});
+window.addEventListener("pagehide",function(){if(state==="recording"){stopTick();cleanupStream();}});
+/* Optimistic own bubble + upload, mirroring the text send flow. */
+var tmpSeqV=0,pendingUploads={};
+function clockNow(){var d=new Date(),h=d.getHours(),ap=h>=12?"PM":"AM";h=h%12||12;var mi=d.getMinutes();return h+":"+(mi<10?"0":"")+mi+" "+ap;}
+function daySepToday(){
+var days=msgs.querySelectorAll(".mc-day span"),last=days.length?days[days.length-1].textContent:null;
+if(last!=="Today"){var dv=document.createElement("div");dv.className="mc-day";var sp=document.createElement("span");sp.textContent="Today";dv.appendChild(sp);msgs.appendChild(dv);}
+}
+function stripReceiptV(){
+var metas=msgs.querySelectorAll(".mc-meta.mine"),lm=metas.length?metas[metas.length-1]:null;
+if(lm){var r=lm.querySelector(".mc-read,.mc-sent,.mc-sending,.mc-failed");if(r)r.remove();}
+}
+function setMetaV(meta,st,clock){
+var old=meta.querySelector(".mc-read,.mc-sent,.mc-sending,.mc-failed");if(old)old.remove();
+if(clock){var ck=meta.querySelector(".mc-clock");if(ck)ck.textContent=clock;}
+if(st==="none")return;
+var s=document.createElement("span");
+if(st==="sending"){s.className="mc-sending";s.textContent="Sending\\u2026";}
+else if(st==="sent"){s.className="mc-sent";s.textContent="Sent";}
+else if(st==="failed"){s.className="mc-failed";s.textContent="Failed \\u00b7 Tap to retry";}
+meta.appendChild(s);
+}
+function uploadVoice(blob,mime,dur){
+daySepToday();stripReceiptV();
+tmpSeqV+=1;var tmp="tmpv"+tmpSeqV;
+var row=document.createElement("div");row.className="mc-row mine tail";row.setAttribute("data-mid",tmp);
+if(myId)row.setAttribute("data-sender",myId);
+row.appendChild(buildBubble(true,{duration:dur,src:URL.createObjectURL(blob)}));
+var meta=document.createElement("div");meta.className="mc-meta mine";meta.setAttribute("data-mid",tmp);
+var ck=document.createElement("span");ck.className="mc-clock";ck.textContent=clockNow();meta.appendChild(ck);
+msgs.appendChild(row);msgs.appendChild(meta);
+setMetaV(meta,"sending");
+msgs.scrollTop=msgs.scrollHeight;
+pendingUploads[tmp]={blob:blob,mime:mime,dur:dur,row:row,meta:meta};
+doUpload(tmp);
+}
+function doUpload(tmp){
+var p=pendingUploads[tmp];if(!p)return;
+var fd=new FormData();
+var ext=((p.mime.split("/")[1]||"webm").replace("x-","")||"webm");
+fd.append("audio",p.blob,"voice."+ext);fd.append("duration",String(p.dur));fd.append("mime",p.mime);
+fetch(voiceUrl,{method:"POST",headers:{"X-PCC-Ajax":"1"},body:fd})
+.then(function(r){return r.json().then(function(d){return {ok:r.ok&&!!d.ok,d:d};});})
+.then(function(res){
+if(!res.ok)throw new Error("upload failed");
+p.row.setAttribute("data-mid",res.d.id);p.meta.setAttribute("data-mid",res.d.id);
+var bub=p.row.querySelector(".mc-voice");if(bub)bub.setAttribute("data-src",res.d.src);
+setMetaV(p.meta,"sent",res.d.clock);
+delete pendingUploads[tmp];
+})
+.catch(function(){p.row.classList.add("failed");setMetaV(p.meta,"failed");});
+}
+msgs.addEventListener("click",function(e){
+var f=e.target&&e.target.closest?e.target.closest(".mc-failed"):null;if(!f)return;
+var meta=f.closest(".mc-meta");if(!meta)return;
+var p=pendingUploads[meta.getAttribute("data-mid")];if(!p)return;
+p.row.classList.remove("failed");setMetaV(p.meta,"sending");doUpload(meta.getAttribute("data-mid"));
+});
+})();</script>
+"""
 
 
 def _group_thread_pane_html(user, db, group):
@@ -9044,23 +9497,33 @@ def _group_thread_pane_html(user, db, group):
                 cls = " mine" if mine else ""
                 tcls = " tail" if tail else ""
                 bcls = "mine" if mine else "theirs"
+                bubble = (_voice_bubble_html("group", r, bcls) if r["is_voice"]
+                          else f'<div class="mc-bubble {bcls}">{esc(r["body"])}</div>')
                 parts.append(f'<div class="mc-row{cls}{tcls}" data-mid="{r["id"]}" data-sender="{sender_id}">{ava}'
-                             f'<div class="mc-bubble {bcls}">{esc(r["body"])}</div></div>')
+                             f'{bubble}</div>')
             receipt = ' <span class="mc-sent">Sent</span>' if mine else ""
             mcls = " mine" if mine else " theirs"
             parts.append(f'<div class="mc-meta{mcls}" data-mid="{run_rows[-1][0]["id"]}">'
                          f'<span class="mc-clock">{esc(_msg_clock(run_rows[-1][1]))}</span>{receipt}</div>')
         msgs = "".join(parts)
     composer = (f'<form method="post" class="mc-composer" id="mc_form">'
-                f'<div class="mc-composer-inner">'
+                f'<div class="mc-verr" id="mc_verr" hidden></div>'
+                f'<div class="mc-composer-inner" id="mc_composer_inner">'
                 f'<textarea name="body" id="mc_input" rows="1" maxlength="2000" '
                 f'placeholder="Message…" aria-label="Message"></textarea>'
+                f'<button type="button" class="mc-mic" id="mc_mic" aria-label="Record a voice message">🎤</button>'
                 f'<button type="submit" class="mc-send" id="mc_send" aria-label="Send" disabled>{_MC_SVG_PLANE}</button></div>'
+                f'<div class="mc-recbar" id="mc_recbar" hidden>'
+                f'<span class="mc-recdot" id="mc_recdot"></span>'
+                f'<span class="mc-rectime" id="mc_rectime">0:00</span>'
+                f'<span class="mc-recwave" id="mc_recwave">{"<i></i>" * 18}</span>'
+                f'<button type="button" class="mc-recbtn mc-rec-cancel" id="mc_rec_cancel" aria-label="Discard recording">✕</button>'
+                f'<button type="button" class="mc-recbtn mc-rec-send" id="mc_rec_send" aria-label="Send voice message">➤</button></div>'
                 f'<div class="mc-composer-foot"><span>Enter to send · Shift + Enter for a new line</span>'
                 f'<span class="mc-count" id="mc_count"></span></div></form>')
     last_id = rows[-1]["id"] if rows else 0
     return (f'<div class="mc-thread">{head}'
-            f'<div class="mc-msgs" id="mc_msgs" data-group="{gid}" data-me="{user["id"]}" data-last-id="{last_id}">{msgs}</div>{composer}</div>{GROUP_THREAD_JS}')
+            f'<div class="mc-msgs" id="mc_msgs" data-group="{gid}" data-me="{user["id"]}" data-last-id="{last_id}">{msgs}</div>{composer}</div>{GROUP_THREAD_JS}{MC_VOICE_JS}')
 
 
 GROUP_NEW_JS = """
@@ -9491,10 +9954,58 @@ def group_conversation_updates(group_id):
         item = {"id": r["id"], "mine": r["sender_id"] == user["id"], "body": r["body"],
                 "clock": _msg_clock(dt), "day": _msg_day_label(dt),
                 "sender_id": r["sender_id"], "name": r["sender_name"] or ""}
+        if r["is_voice"]:
+            item["voice"] = {"duration": r["duration"] or 0,
+                             "src": url_for("message_audio", thread="group",
+                                            message_id=r["id"])}
         if not item["mine"]:
             item["ava"] = _avatar_html(r["sender_id"], 28)
         out.append(item)
     return jsonify({"messages": out, "own_last_read": False})
+
+
+@app.route("/messages/group/<int:group_id>/voice", methods=["POST"])
+@login_required
+def group_conversation_voice(group_id):
+    """Send a voice note in a group thread — members only; storage and
+    fan-out mirror conversation_voice / the group text send."""
+    user = current_user()
+    db = get_db()
+    group = db.execute("SELECT * FROM group_conversations WHERE id = ?",
+                       (group_id,)).fetchone()
+    member = group and db.execute(
+        "SELECT user_id FROM group_members WHERE group_id = ? AND user_id = ?",
+        (group_id, user["id"])).fetchone()
+    if not group or not member:
+        return jsonify({"ok": False}), 400
+    parsed = _voice_upload()
+    if parsed is None:
+        return jsonify({"ok": False}), 400
+    raw, mime, duration = parsed
+    if USE_POSTGRES:
+        cur = db.execute("INSERT INTO group_messages (group_id, sender_id, body, is_voice, duration) "
+                         "VALUES (?,?,?,?,?) RETURNING id",
+                         (group_id, user["id"], VOICE_MESSAGE_BODY, 1, duration))
+        new_msg_id = cur.fetchone()["id"]
+    else:
+        cur = db.execute("INSERT INTO group_messages (group_id, sender_id, body, is_voice, duration) "
+                         "VALUES (?,?,?,?,?)",
+                         (group_id, user["id"], VOICE_MESSAGE_BODY, 1, duration))
+        new_msg_id = cur.lastrowid
+    db.execute("INSERT INTO message_audio (thread, message_id, data, mime) VALUES ('group',?,?,?)",
+               (new_msg_id, base64.b64encode(raw).decode(), mime))
+    db.commit()
+    row = db.execute("SELECT created_at FROM group_messages WHERE id = ?",
+                     (new_msg_id,)).fetchone()
+    dt = _msg_dt(row["created_at"]) if row else None
+    thread_url = (request.host_url.rstrip("/")
+                  + url_for("group_conversation", group_id=group_id))
+    _notify_group_message_bg({"id": user["id"], "name": user["name"]},
+                             group, VOICE_MESSAGE_BODY, thread_url)
+    return jsonify({"ok": True, "id": new_msg_id,
+                    "clock": _msg_clock(dt), "day": _msg_day_label(dt),
+                    "duration": duration,
+                    "src": url_for("message_audio", thread="group", message_id=new_msg_id)})
 
 # ---------------------------------------------------------------- PWA
 PWA_ICON_SVG = (
