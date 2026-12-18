@@ -7109,15 +7109,19 @@ def _yelp_logo_html(r):
             f'<img class="yelp-logo-light" src="/static/yelp-logo.svg" alt="Yelp"></a>')
 
 def _yelp_ms(url):
-    """Yelp photo URLs end in a size variant (o.jpg = the original, often
-    ~750x1000 and 2-3 MB decoded). Card heroes display at 158px tall, so
-    serve Yelp's 348px ms.jpg variant instead — roughly 9x less decoded
-    memory per photo. Non-Yelp URLs pass through untouched. Applied at
-    render time so already-cached result sets benefit too."""
+    """Yelp photo URLs end in a size variant (o.jpg = the original,
+    750x1000 / 1000x666, ~85-223 KB each). Card heroes display at 158px
+    tall, so serve Yelp's l.jpg variant instead: 600x400 landscape /
+    300x400 portrait, ~21-47 KB — roughly 5x lighter than the originals
+    while staying clear at card size. (The ms.jpg variant tried first
+    turned out to be a 100x100 thumbnail, not 348px as assumed, which
+    left the heroes blurry.) Non-Yelp URLs pass through untouched.
+    Applied at render time so already-cached result sets benefit too;
+    chunked rendering bounds how many heroes are in the DOM at once."""
     if url and "yelpcdn.com" in url:
         head, _, tail = url.partition("?")
         if head.endswith("/o.jpg"):
-            return head[:-len("o.jpg")] + "ms.jpg" + (("?" + tail) if tail else "")
+            return head[:-len("o.jpg")] + "l.jpg" + (("?" + tail) if tail else "")
     return url
 
 
