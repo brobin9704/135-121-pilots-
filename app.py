@@ -9323,6 +9323,7 @@ if(recCtx){try{recCtx.close();}catch(e){}recCtx=null;analyser=null;}
 function stopTick(){if(tickInt){clearInterval(tickInt);tickInt=null;}}
 function startRec(){
 hideErr();
+try{ if(window.Capacitor && Capacitor.getPlatform && Capacitor.getPlatform() !== "web"){ showErr("Voice recording in the app arrives with the next app update — to send a voice message now, open btwnflghts.com in your browser."); return; } }catch(e){}
 if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||!window.MediaRecorder){
 showErr("Voice messages aren\\u2019t available in this browser or app.");return;
 }
