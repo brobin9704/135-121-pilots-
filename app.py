@@ -54,6 +54,18 @@ try:
             _f.write(_raw)
 except Exception:
     pass
+# Yelp's official star-ribbon PNGs ship the same way; decode them too.
+try:
+    _stars_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "yelp-stars")
+    if os.path.isdir(_stars_dir):
+        for _fn in os.listdir(_stars_dir):
+            if _fn.endswith(".png.b64"):
+                with open(os.path.join(_stars_dir, _fn), "rb") as _f:
+                    _raw = base64.b64decode(_f.read())
+                with open(os.path.join(_stars_dir, _fn[:-4]), "wb") as _f:
+                    _f.write(_raw)
+except Exception:
+    pass
 # Database: Postgres when DATABASE_URL is set (production, e.g. Render),
 # otherwise a local SQLite file (development).
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
@@ -1359,7 +1371,7 @@ def _fill_missing(winner, others):
     for other in others:
         if other is winner:
             continue
-        for k in ("image", "logo", "phone", "website", "hours", "cuisine", "address"):
+        for k in ("image", "logo", "phone", "website", "hours", "cuisine", "address", "yelp_url"):
             if not (winner.get(k) or "") and (other.get(k) or ""):
                 winner[k] = other[k]
         if winner.get("rating") is None and other.get("rating") is not None:
@@ -1446,6 +1458,11 @@ def _yelp_parse(data, lat, lon, radius_miles, kind):
             "phone": b.get("display_phone") or b.get("phone") or "",
             # The API has no business-website field; the Yelp page is the link.
             "website": b.get("url") or "",
+            # The business's Yelp page, kept in its own field: `website`
+            # is not provenance-safe (other sources fill it with real
+            # websites), and the Yelp attribution link must always point
+            # at Yelp.
+            "yelp_url": b.get("url") or "",
             "cuisine": ", ".join(c.get("title", "") for c in (b.get("categories") or []) if c.get("title")),
             "hours": "",
             "atype": kind,
@@ -1903,6 +1920,12 @@ label{font-weight:600}.muted{color:#a9cdec}.stars{color:#f5b93f;letter-spacing:2
 .xc-num{color:#4fc3ff}
 .xc-stars{color:#f5b93f;font-size:15px;font-weight:700}
 .xc-stars .xc-pub{color:#a9cdec;font-weight:400}
+.xc-stars.xc-yelp{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.xc-yelp-rate{display:inline-flex;align-items:center;text-decoration:none}
+.xc-yelp-stars{display:block;width:108px;height:20px}
+.xc-yelp-logo{display:inline-flex;align-items:center;line-height:0}
+.xc-yelp-logo img{height:16px;width:auto}
+.yelp-logo-light{display:none!important}
 .xc-crew{display:flex;align-items:center;gap:9px;background:rgba(79,195,255,.10);border:1px solid rgba(120,190,255,.20);border-radius:10px;padding:8px 11px;font-weight:700;font-size:15px;color:#f2f8ff}
 .xc-crew-badge{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff;font-weight:800;border-radius:8px;padding:3px 9px;font-size:15px}
 .xc-crew-n{color:#a9cdec;font-weight:400}
@@ -2172,6 +2195,8 @@ html.light .xcard{background:#fff;border-color:#e2e8f0}
 html.light .xc-name a{color:#0c2531}
 html.light .xc-num{color:#0284c7}
 html.light .xc-stars .xc-pub{color:#64748b}
+html.light .yelp-logo-light{display:block!important}
+html.light .yelp-logo-dark{display:none!important}
 html.light .xc-crew{background:#e0f2fe;border-color:#bae6fd;color:#0c2531}
 html.light .xc-crew-n{color:#64748b}
 html.light .xc-meta{color:#64748b}
@@ -6589,6 +6614,60 @@ def delete_review(review_id):
     return redirect(url_for("board"))
 
 # ---------------------------------------------------------------- hotels / restaurants
+# Yelp's API terms cap storage of Yelp Content at 24 hours, so a saved
+# search carrying any Yelp content may not be served once its row is
+# older than that. The whole row expires (deleted on read — the same
+# pattern as the area gate in _restore_last_search): field-level
+# stripping is not safe, because on a card whose winning record IS the
+# Yelp record the name/address/phone are Yelp's too and per-field
+# provenance is not tracked — stripping only the photo and rating would
+# leave Yelp listing data on display with no attribution. Rows with no
+# Yelp fields at all (OSM/Google-only sets, and FBO rows — the FBO
+# sources never return Yelp fields) hold no Yelp Content and keep the
+# old any-age behaviour. Yelp is the only source of photos, ratings and
+# review counts, so those fields (plus the stored Yelp page link) are
+# the markers.
+_YELP_CACHE_TTL = timedelta(hours=24)
+
+def _results_have_yelp(results):
+    for r in results or []:
+        if r.get("image") or r.get("yelp_url") or r.get("rating") is not None or r.get("review_count"):
+            return True
+    return False
+
+def _cache_created_utc(value):
+    """A search_cache created_at as a naive UTC datetime, or None.
+    Postgres hands back a tz-aware datetime; SQLite stores the
+    datetime('now') text, which is UTC."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        try:
+            dt = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+def _yelp_cache_expired(created_at, results):
+    """True when the row holds Yelp content past the 24-hour storage
+    cap. An unreadable timestamp counts as expired when Yelp content is
+    present — freshness cannot be proven."""
+    if not _results_have_yelp(results):
+        return False
+    created = _cache_created_utc(created_at)
+    if created is None:
+        return True
+    return datetime.now(timezone.utc).replace(tzinfo=None) - created > _YELP_CACHE_TTL
+
+def _drop_search_cache(user_id, kind):
+    db = get_db()
+    db.execute("DELETE FROM search_cache WHERE user_id=? AND kind=?", (user_id, kind))
+    db.commit()
+
 def save_search_cache(user_id, kind, checkin, radius, centre, results):
     """Keep the last at-my-location search so it survives page switches."""
     db = get_db()
@@ -6612,7 +6691,7 @@ def save_search_cache(user_id, kind, checkin, radius, centre, results):
 def load_search_cache(user_id, kind, checkin):
     """(radius, centre, results) from the last search, if it was for this check-in place."""
     row = get_db().execute(
-        "SELECT radius, centre, results, airport_code, city FROM search_cache WHERE user_id=? AND kind=?",
+        "SELECT radius, centre, results, airport_code, city, created_at FROM search_cache WHERE user_id=? AND kind=?",
         (user_id, kind)).fetchone()
     if not row:
         return None
@@ -6620,7 +6699,11 @@ def load_search_cache(user_id, kind, checkin):
        (row["city"] or "").strip().lower() != (checkin["city"] or "").strip().lower():
         return None
     centre = tuple(json.loads(row["centre"])) if row["centre"] else None
-    return row["radius"], centre, json.loads(row["results"] or "[]")
+    results = json.loads(row["results"] or "[]")
+    if _yelp_cache_expired(row["created_at"], results):
+        _drop_search_cache(user_id, kind)
+        return None
+    return row["radius"], centre, results
 
 SEARCH_RADIUS = {"hotel": 10, "restaurant": 10, "attraction": 10}
 
@@ -6628,7 +6711,7 @@ def _gps_cache_lookup(user_id, kind, lat, lon, radius):
     """Cached results for a repeat Search at the same spot (rounded coords).
     The cache is only ever read after the user taps Search — never on page open."""
     row = get_db().execute(
-        "SELECT radius, centre, results FROM search_cache WHERE user_id=? AND kind=?",
+        "SELECT radius, centre, results, created_at FROM search_cache WHERE user_id=? AND kind=?",
         (user_id, kind)).fetchone()
     if not row or not row["centre"]:
         return None
@@ -6642,6 +6725,9 @@ def _gps_cache_lookup(user_id, kind, lat, lon, radius):
         try:
             results = json.loads(row["results"] or "[]")
         except (TypeError, ValueError):
+            return None
+        if _yelp_cache_expired(row["created_at"], results):
+            _drop_search_cache(user_id, kind)
             return None
         # Photo-less results are still served from cache: a result set
         # with no photos (e.g. Yelp unavailable, so only OSM/Google
@@ -6666,9 +6752,11 @@ def _restore_last_search(user_id, kind):
     airport/city keep the attach buttons pointing at the same place the
     search itself used. Photo-less results restore too — they are valid
     results (cards render with a placeholder hero), never discarded
-    for lacking photos."""
+    for lacking photos. A row carrying Yelp content is likewise
+    discarded once it is more than 24 hours old — Yelp's storage cap
+    (see _yelp_cache_expired)."""
     row = get_db().execute(
-        "SELECT radius, centre, results, airport_code, city FROM search_cache WHERE user_id=? AND kind=?",
+        "SELECT radius, centre, results, airport_code, city, created_at FROM search_cache WHERE user_id=? AND kind=?",
         (user_id, kind)).fetchone()
     if not row:
         return None
@@ -6688,6 +6776,9 @@ def _restore_last_search(user_id, kind):
     except (TypeError, ValueError):
         return None
     if not results:
+        return None
+    if _yelp_cache_expired(row["created_at"], results):
+        _drop_search_cache(user_id, kind)
         return None
     place = {"airport_code": row["airport_code"] or "", "city": row["city"] or ""}
     return (centre, results, None, row["radius"], place)
@@ -6987,6 +7078,36 @@ RESULT_CHUNK = 50        # cards rendered server-side / appended per scroll chun
 RESULT_MARKER_CAP = 100  # results map plots at most this many place markers
 
 
+_YELP_STAR_TOKENS = {0.0: "0", 0.5: "0-half", 1.0: "1", 1.5: "1-half",
+                     2.0: "2", 2.5: "2-half", 3.0: "3", 3.5: "3-half",
+                     4.0: "4", 4.5: "4-half", 5.0: "5"}
+
+def _yelp_stars_html(rating):
+    """Yelp's official branded star ribbon for a rating value — the
+    medium (20px) ribbon from Yelp's own ReviewRibbon asset pack, served
+    at 2x. The API reports half steps; round to the nearest one and
+    clamp to the asset range. Generic or unbranded stars are not
+    permitted for a Yelp rating (Yelp Display Requirements)."""
+    try:
+        v = float(rating)
+    except (TypeError, ValueError):
+        return ""
+    v = min(5.0, max(0.0, math.floor(v * 2 + 0.5) / 2.0))
+    return (f'<img class="xc-yelp-stars" src="/static/yelp-stars/{_YELP_STAR_TOKENS[v]}.png" '
+            f'width="108" height="20" alt="Rated {v:g} out of 5 on Yelp" loading="lazy">')
+
+def _yelp_logo_html(r):
+    """The official Yelp logo, linking to the business's Yelp page (the
+    stored yelp_url; yelp.com for rows saved before the link was kept).
+    Two official variants swap with the theme — the dark-background
+    artwork on the navy cards, the light-background one on white cards —
+    the same pattern as the brand wordmark."""
+    href = r.get("yelp_url") or "https://www.yelp.com"
+    return (f'<a class="xc-yelp-logo" href="{esc(href)}" target="_blank" rel="noopener" '
+            f'aria-label="View on Yelp">'
+            f'<img class="yelp-logo-dark" src="/static/yelp-logo-darkbg.svg" alt="Yelp">'
+            f'<img class="yelp-logo-light" src="/static/yelp-logo.svg" alt="Yelp"></a>')
+
 def _yelp_ms(url):
     """Yelp photo URLs end in a size variant (o.jpg = the original, often
     ~750x1000 and 2-3 MB decoded). Card heroes display at 158px tall, so
@@ -7063,11 +7184,25 @@ def external_results_html(kind, data, user, with_map=True):
                               f'rel="noopener">{esc(r["address"])}</a>')
         meta_html = (f'<div class="xc-meta">{" · ".join(meta_parts)}</div>'
                      if meta_parts else "")
+        # Yelp attribution (their Display Requirements): Yelp is the
+        # only source of photos, ratings and review counts in these
+        # results, so a card carrying any of those — or the stored Yelp
+        # page link — is carrying Yelp content: it must show the Yelp
+        # logo linking back to that business's Yelp page, and a Yelp
+        # rating must use Yelp's branded stars, linked the same way,
+        # with the review count beside them. Cards with no Yelp fields
+        # (pure OSM/Google) get no Yelp branding.
         rating_html = ""
         if r.get("rating") is not None:
             cnt = (f' <span class="xc-pub">· {r["review_count"]} public reviews</span>'
                    if r.get("review_count") else "")
-            rating_html = f'<div class="xc-stars">★ {r["rating"]}{cnt}</div>'
+            href = r.get("yelp_url") or "https://www.yelp.com"
+            rating_html = (f'<div class="xc-stars xc-yelp">'
+                           f'<a class="xc-yelp-rate" href="{esc(href)}" target="_blank" rel="noopener">'
+                           f'{_yelp_stars_html(r["rating"])}{cnt}</a>'
+                           f'{_yelp_logo_html(r)}</div>')
+        elif r.get("image") or r.get("review_count") or r.get("yelp_url"):
+            rating_html = f'<div class="xc-stars xc-yelp">{_yelp_logo_html(r)}</div>'
         # Hero: the real per-place photo full-bleed, or an initial placeholder
         # hero for places with no photo. The white distance badge sits on it.
         if r.get("image"):
