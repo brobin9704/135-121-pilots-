@@ -5966,8 +5966,6 @@ def board():
                                or fc["city"].strip().lower() == city.strip().lower()):
                         buds.append(fr)
                 if buds:
-                    names = ", ".join(fr["name"] for fr in buds)
-                    flask_flash(f"👥 {names} {'is' if len(buds) == 1 else 'are'} also checked in at {code} / {city}.")
                     for fr in buds:
                         _fa_push = _premium_on(fr, PREMIUM_OPTION_KEYS["friend_alert_push"])
                         if _fa_push:
