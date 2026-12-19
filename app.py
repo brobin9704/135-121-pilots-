@@ -2151,6 +2151,14 @@ html.hide-resultsmap .resultsmap{display:none}
 .loc-actions{display:flex;gap:10px;margin-top:12px}
 .ghost-btn{flex:1;background:transparent;border:1px solid rgba(140,200,255,.4);color:#f2f8ff;border-radius:10px;padding:10px 12px;font-size:15px;font-weight:600;cursor:pointer;text-decoration:none;text-align:center;min-height:44px;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box}
 .ghost-btn:hover{border-color:#4fc3ff}
+.rev-prompt{margin-top:14px;border:1px solid rgba(245,197,66,.55);background:rgba(245,197,66,.07);border-radius:14px;padding:14px}
+.rev-title{color:#f5c542;font-weight:800;font-size:17px}
+.rev-sub{color:#d6e9ff;font-size:14px;margin:5px 0 2px}
+.rev-row{display:flex;justify-content:space-between;align-items:center;gap:10px;background:rgba(4,24,46,.65);border:1px solid rgba(140,200,255,.25);border-radius:10px;padding:13px 14px;color:#fff;font-weight:700;text-decoration:none;margin-top:10px;min-height:44px;box-sizing:border-box}
+a.rev-row:hover{border-color:#4fc3ff}
+.rev-chev{color:#4fc3ff;font-weight:800;font-size:20px;line-height:1}
+.rev-row.done{background:rgba(4,24,46,.35);border-color:rgba(140,200,255,.12);color:#9db8d2;font-weight:600}
+.rev-done{color:#4ade80;font-weight:700;white-space:nowrap}
 .qa-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
 .qa-tile{background:rgba(6,34,64,.82);border:1px solid rgba(140,200,255,.22);border-radius:15px;min-height:92px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-decoration:none;color:#f2f8ff;font-weight:700;position:relative;padding:8px 4px;text-align:center;min-width:0;overflow-wrap:break-word}
 .qa-tile .e{font-size:26px}
@@ -2292,6 +2300,12 @@ html.light .loc-card h2{color:#fff}
 html.light .loc-card .muted{color:#d6e9ff}
 html.light .loc-card a{color:#bfdbfe}
 html.light .loc-card .ghost-btn{color:#fff;border-color:rgba(255,255,255,.5)}
+html.light .rev-prompt{background:rgba(255,255,255,.14);border-color:rgba(245,197,66,.65)}
+html.light .rev-sub{color:#eaf4ff}
+html.light .loc-card .rev-row{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.35);color:#fff}
+html.light .rev-chev{color:#f5c542}
+html.light .loc-card .rev-row.done{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.18);color:#dbeafe}
+html.light .rev-done{color:#8fe388}
 """
 
 # Auto-fills the city when an airport code is typed on the Check-In form.
@@ -5453,7 +5467,7 @@ def index():
     body = (hero
             + '<div class="home-grid">'
             + stale_prompt_html(db, user, checkin)
-            + current_checkin_html(checkin)
+            + current_checkin_html(checkin, user)
             + LOCMAP_HTML
             + fmap_tag
             + '<div class="home-stack">' + friends_nearby_html(db, user, checkin) + quick + '</div>'
@@ -5750,34 +5764,69 @@ def upcoming_checkins_html(user):
     return f'<div class="card"><h2>Upcoming</h2><ul>{items}</ul></div>'
 
 
-def current_checkin_html(checkin):
+def current_checkin_html(checkin, user=None):
     """Card showing the user's active check-in (hotel/restaurant places link to the review form)."""
     if not checkin:
         return (f'<div class="card loc-card"><div class="loc-head">'
                 f'<h2>📍 Airport Location</h2></div>'
                 f'<p style="color:#d6e9ff">No active check-in.</p>'
                 f'<p><a href="{url_for("board")}" class="ghost-btn">Locate</a></p></div>')
-    def _place_link(place, kind):
-        url = (url_for("new_review") + "?" + urllib.parse.urlencode(
+    def _review_url(place, kind):
+        return (url_for("new_review") + "?" + urllib.parse.urlencode(
             {"kind": kind, "place": place,
              "airport": checkin["airport_code"], "city": checkin["city"]}))
-        return f'<a href="{url}">{esc(place)}</a>'
-    _REVIEW_HINT = ' <span class="muted" style="font-weight:400">(Hit to add review)</span>'
+    def _place_link(place, kind):
+        return f'<a href="{_review_url(place, kind)}">{esc(place)}</a>'
     status_lines = []
+    entered = []  # (place, kind) in display order, for the review prompt box
     if checkin["hotel_place"]:
-        status_lines.append(f"Hotel: {_place_link(checkin['hotel_place'], 'hotel')}{_REVIEW_HINT}")
+        status_lines.append(f"Hotel: {_place_link(checkin['hotel_place'], 'hotel')}")
         status_lines.append(_slot_checkout_form('hotel', 'hotel'))
+        entered.append((checkin["hotel_place"], "hotel"))
     if checkin["restaurant_place"]:
-        status_lines.append(f"Restaurant: {_place_link(checkin['restaurant_place'], 'restaurant')}{_REVIEW_HINT}")
+        status_lines.append(f"Restaurant: {_place_link(checkin['restaurant_place'], 'restaurant')}")
         status_lines.append(_slot_checkout_form('restaurant', 'restaurant'))
+        entered.append((checkin["restaurant_place"], "restaurant"))
     if checkin["attraction_place"]:
-        status_lines.append(f"Attraction: {_place_link(checkin['attraction_place'], 'attraction')}{_REVIEW_HINT}")
+        status_lines.append(f"Attraction: {_place_link(checkin['attraction_place'], 'attraction')}")
         status_lines.append(_slot_checkout_form('attraction', 'attraction'))
+        entered.append((checkin["attraction_place"], "attraction"))
     if not status_lines and checkin["place_name"]:
         # Legacy rows (pre hotel/restaurant split).
         kind = checkin["kind"] or "hotel"
-        status_lines.append(f"{_place_link(checkin['place_name'], kind)}{_REVIEW_HINT}")
+        status_lines.append(f"{_place_link(checkin['place_name'], kind)}")
         status_lines.append(_slot_checkout_form(kind, kind))
+        entered.append((checkin["place_name"], kind))
+    # Gold "Leave a review" prompt (approved rendition, 2026-12-19): one row
+    # per place entered on this check-in. A place flips to the flat
+    # "✓ Reviewed" row once THIS member has a review for it — matched on the
+    # same identity the review form stores: kind + place name (whitespace/
+    # case-normalized), at this check-in's airport when the review carries
+    # one. Another member's review never flips the row.
+    prompt_html = ""
+    if entered and user:
+        def _norm_place(s):
+            return " ".join((s or "").lower().split())
+        my_codes = {}
+        for r in get_db().execute(
+                "SELECT kind, place_name, airport_code FROM reviews WHERE user_id = ?",
+                (user["id"],)).fetchall():
+            my_codes.setdefault((r["kind"], _norm_place(r["place_name"])), set()).add(
+                (r["airport_code"] or "").strip().upper())
+        code = (checkin["airport_code"] or "").strip().upper()
+        rows = []
+        for place, kind in entered:
+            codes = my_codes.get((kind, _norm_place(place)))
+            if codes and ("" in codes or code in codes):
+                rows.append(f'<div class="rev-row done"><span>{esc(place)}</span>'
+                            f'<span class="rev-done">✓ Reviewed</span></div>')
+            else:
+                rows.append(f'<a class="rev-row" href="{_review_url(place, kind)}">'
+                            f'<span>Review {esc(place)}</span>'
+                            f'<span class="rev-chev">›</span></a>')
+        prompt_html = ('<div class="rev-prompt"><div class="rev-title">⭐ Leave a review</div>'
+                       '<p class="rev-sub">Tap a place from your check-in and tell the crew how it was.</p>'
+                       + "".join(rows) + '</div>')
     loc = f'{esc(checkin["airport_code"])} – {esc(checkin["city"])}'
     try:
         _st = checkin["state"]
@@ -5790,6 +5839,7 @@ def current_checkin_html(checkin):
       <p class="loc-place">{loc}</p>
       <p style="color:#d6e9ff">📅 {esc(checkin['start_date'])} to {esc(checkin['end_date'] or 'open')}</p>
       <p><strong>{status_html}</strong></p>
+      {prompt_html}
       <div class="loc-actions"><a href="{url_for('edit_checkin')}" class="ghost-btn">✏️ Edit location</a><a href="{url_for('board')}" class="ghost-btn">🎯 Locate again</a></div>
       <form method="post" action="{url_for('board')}" onsubmit="return confirm('Check out of this location?')"><input type="hidden" name="action" value="checkout">
       <button type="submit">✈️ Leaving the area</button></form></div>"""
