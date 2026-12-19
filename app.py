@@ -6237,7 +6237,8 @@ def board():
         if cur:
             db.execute("UPDATE checkins SET checked_out = 1 WHERE id = ?", (cur["id"],))
         db.commit()
-        flash = "Left the area."
+        flask_flash("Left the area.")
+        return redirect(url_for("index"))
     checkin = current_checkin(user["id"])
     # Check-in history: past check-ins only (upcoming ones get their own card).
     all_rows = db.execute(
