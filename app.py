@@ -5807,13 +5807,34 @@ def current_checkin_html(checkin, user=None):
     if entered and user:
         def _norm_place(s):
             return " ".join((s or "").lower().split())
+        def _airport_key(raw):
+            # Same airport, different code form: a review created from a
+            # place card can carry the ICAO code (KORD, PANC, CYYZ) while
+            # the check-in carries the IATA code (ORD, ANC, YYZ), or the
+            # reverse. The bundled dataset lists both forms at identical
+            # coordinates, so known codes key by those coordinates — that
+            # equates only codes for the SAME airport (KAAA and AAA are
+            # different airports and stay different), unlike stripping a
+            # prefix. A typed K/P/C-prefixed form the dataset doesn't list
+            # (e.g. KHNL for Honolulu) keys by its 3-letter form when that
+            # is a known airport. Blank stays blank (matches any airport,
+            # as before); unknown codes key by themselves.
+            c = (raw or "").strip().upper()
+            if not c:
+                return ""
+            coords = AIRPORT_COORDS.get(c)
+            if coords is None and len(c) == 4 and c[0] in "KPC":
+                coords = AIRPORT_COORDS.get(c[1:])
+            if coords is not None:
+                return (coords[0], coords[1])
+            return c
         my_codes = {}
         for r in get_db().execute(
                 "SELECT kind, place_name, airport_code FROM reviews WHERE user_id = ?",
                 (user["id"],)).fetchall():
             my_codes.setdefault((r["kind"], _norm_place(r["place_name"])), set()).add(
-                (r["airport_code"] or "").strip().upper())
-        code = (checkin["airport_code"] or "").strip().upper()
+                _airport_key(r["airport_code"]))
+        code = _airport_key(checkin["airport_code"])
         rows = []
         for place, kind in entered:
             codes = my_codes.get((kind, _norm_place(place)))
