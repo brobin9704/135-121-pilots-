@@ -6682,7 +6682,7 @@ def delete_review(review_id):
                (review_id, user["id"]))
     db.execute("DELETE FROM reviews WHERE id = ? AND user_id = ?", (review_id, user["id"]))
     db.commit()
-    return redirect(url_for("board"))
+    return redirect(url_for("index"))
 
 # ---------------------------------------------------------------- hotels / restaurants
 # Yelp's API terms cap storage of Yelp Content at 24 hours, so a saved
