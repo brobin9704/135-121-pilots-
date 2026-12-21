@@ -366,6 +366,13 @@ SQLITE_SCHEMA = """
         updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_native_push_user ON native_push_tokens(user_id);
+    CREATE TABLE IF NOT EXISTS landing_visits (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        cta TEXT,
+        ua TEXT
+    );
 """
 
 POSTGRES_SCHEMA = """
@@ -551,6 +558,13 @@ POSTGRES_SCHEMA = """
         updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_native_push_user ON native_push_tokens(user_id);
+    CREATE TABLE IF NOT EXISTS landing_visits (
+        id SERIAL PRIMARY KEY,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        cta TEXT,
+        ua TEXT
+    );
 """
 
 def _translate(sql):
@@ -4410,6 +4424,33 @@ html.light .ld-reviews h2{color:#0284c7}
 </style>"""
 
 
+# First-party time-on-page beacon for the landing page only: notes which
+# front door (if any) the visitor clicked, then reports how long the page
+# was open when it closes or hides. One row per visit lands in
+# landing_visits via /api/landing-beacon; the admin dashboard reads the
+# last 7 days back. No cookies, no third party.
+_LANDING_BEACON_JS = """<script>
+(function(){
+  var t0 = Date.now(), cta = null, sent = false;
+  var reg = document.querySelector(".ld-cta-primary");
+  var sign = document.querySelector(".ld-cta-secondary");
+  if (reg) reg.addEventListener("click", function(){ cta = "register"; });
+  if (sign) sign.addEventListener("click", function(){ cta = "signin"; });
+  function send(){
+    if (sent) return; sent = true;
+    try {
+      navigator.sendBeacon("/api/landing-beacon",
+        JSON.stringify({d: Date.now() - t0, to: cta}));
+    } catch (e) {}
+  }
+  window.addEventListener("pagehide", send);
+  document.addEventListener("visibilitychange", function(){
+    if (document.visibilityState === "hidden") send();
+  });
+})();
+</script>"""
+
+
 def landing_page():
     """The public front door for logged-out visitors (see the section
     comment above). Rendered through page() with no user, so it carries
@@ -4433,7 +4474,7 @@ def landing_page():
 </div>
 {reviews}
 <a class="ld-appstore" href="https://apps.apple.com/us/app/btwnflghts/id6845087526"><span><span class="small">Download on the</span><span class="big">App Store</span></span></a>
-<img src="/landing-view.gif" alt="" width="1" height="1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">"""
+<img src="/landing-view.gif" alt="" width="1" height="1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">""" + _LANDING_BEACON_JS
     html = page("Welcome", None, body)
     html = html.replace("<title>Welcome - BtwnFlghts</title>",
                         "<title>BtwnFlghts \u2014 The layover app for pilots &amp; crew</title>")
@@ -4454,6 +4495,33 @@ _LANDING_PIXEL_GIF = base64.b64decode(
 @app.route("/landing-view.gif")
 def landing_view_pixel():
     return Response(_LANDING_PIXEL_GIF, mimetype="image/gif")
+
+
+@app.route("/api/landing-beacon", methods=["POST"])
+def landing_beacon():
+    """Receives the landing page's time-on-page beacon (see
+    _LANDING_BEACON_JS). Public by design — the landing page is the
+    logged-out front door — so the payload is parsed leniently and
+    clamped hard: duration 0..1 hour, CTA one of the two front doors,
+    user agent truncated. One row per visit in landing_visits."""
+    try:
+        data = request.get_json(force=True) or {}
+    except Exception:
+        data = {}
+    try:
+        duration = int(data.get("d") or 0)
+    except (TypeError, ValueError):
+        duration = 0
+    duration = max(0, min(duration, 3600000))
+    cta = data.get("to")
+    if cta not in ("register", "signin"):
+        cta = None
+    ua = (request.headers.get("User-Agent") or "")[:400]
+    db = get_db()
+    db.execute("INSERT INTO landing_visits (duration_ms, cta, ua) VALUES (?,?,?)",
+               (duration, cta, ua))
+    db.commit()
+    return Response(status=204)
 
 
 @app.route("/logout")
@@ -4847,6 +4915,26 @@ def admin():
 
     # --- non-member landing page views, per day (same 14 days as the chart) ---
     daily_views = _traffic_daily()
+
+    # --- landing time-on-page beacon, last 7 days (see /api/landing-beacon) ---
+    lv_cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
+    lv_rows = db.execute(
+        "SELECT duration_ms, cta FROM landing_visits WHERE created_at >= ?",
+        (lv_cutoff,)).fetchall()
+    lv_durs = sorted(r["duration_ms"] for r in lv_rows)
+    n_lv = len(lv_durs)
+    if n_lv:
+        lv_mid = n_lv // 2
+        lv_median_ms = (lv_durs[lv_mid] if n_lv % 2
+                        else (lv_durs[lv_mid - 1] + lv_durs[lv_mid]) / 2)
+        lv_reg = sum(1 for r in lv_rows if r["cta"] == "register")
+        lv_sign = sum(1 for r in lv_rows if r["cta"] == "signin")
+        beacon_line = (f'<p class="muted" style="font-size:13px">Time on page (beacon, last 7 days): '
+                       f'{n_lv} timed visit{"s" if n_lv != 1 else ""} \u00b7 median {lv_median_ms / 1000:.1f}s \u00b7 '
+                       f'clicked Create account {lv_reg} \u00b7 Sign in {lv_sign}</p>')
+    else:
+        beacon_line = ('<p class="muted" style="font-size:13px">Time on page (beacon, last 7 days): '
+                       'no timed visits yet</p>')
     if daily_views:
         dv_max = max((daily_views.get(d, 0) for d in days), default=0)
         dv_cols = ""
@@ -4866,7 +4954,8 @@ def admin():
         daily_card = (f'<div class="card"><h2>Non-member landing page views \u2014 daily</h2>'
                       f'<p class="muted" style="font-size:13px">{dv_today} today \u00b7 {dv_week} in the last 7 days \u00b7 '
                       f'views of the landing and login pages by people not logged in, from the server logs</p>'
-                      f'<div style="display:flex;gap:4px;align-items:flex-end">{dv_cols}</div></div>')
+                      f'<div style="display:flex;gap:4px;align-items:flex-end">{dv_cols}</div>'
+                      f'{beacon_line}</div>')
     else:
         daily_card = ""
 
