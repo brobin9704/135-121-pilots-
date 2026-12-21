@@ -1809,8 +1809,65 @@ def places_at_checkin(checkin, radius_miles, kind, tail_timeout=30):
     if not centre:
         return None, None, "Could not resolve the check-in place. Check the airport code and city, then try again."
     lat, lon, display = centre
-    return places_at_coords(lat, lon, radius_miles, kind, display=display, city_hint=checkin["city"],
+    return places_at_coords_display(lat, lon, radius_miles, kind, display=display, city_hint=checkin["city"],
                             tail_timeout=tail_timeout)
+
+
+def _merge_fetch_display(primary, supplemental, radius_miles):
+    """Merge a primary (display-radius) result set with a supplemental
+    wide-fetch set, then cut the union back to the display radius.
+
+    The primary list goes first so it wins every duplicate under the
+    existing name + location dedupe (with the usual backfill of fields
+    it lacks); the supplemental fetch can only ADD places inside the
+    display radius that the primary search missed — never anything
+    beyond it. Sorted nearest first, exactly like a single search.
+    """
+    merged = _merge_place_results(primary or [], supplemental or [])
+    return sorted((r for r in merged if r.get("distance", 999) <= radius_miles + 0.05),
+                  key=lambda x: x.get("distance", 999))
+
+
+def places_at_coords_display(lat, lon, radius_miles, kind, display=None, city_hint="", tail_timeout=30):
+    """A hotel/restaurant/attraction search as the member sees it.
+
+    Bobby's fetch-25 / display-10 design (2026-12-21): the normal
+    SEARCH_RADIUS search runs as the primary, and a supplemental fetch
+    at FETCH_RADIUS (25 mi) runs CONCURRENTLY through the same
+    pipeline — the wider net catches in-range places a source's own
+    caps or ranking dropped from the 10-mile query. The merged set is
+    cut back to the display radius before it is returned, so nothing
+    beyond SEARCH_RADIUS is ever displayed or cached. Other kinds
+    (FBO) and the plain pipeline are untouched.
+    """
+    if kind not in ("hotel", "restaurant", "attraction"):
+        return places_at_coords(lat, lon, radius_miles, kind, display=display,
+                                city_hint=city_hint, tail_timeout=tail_timeout)
+    box = {}
+
+    def _run(key, radius):
+        try:
+            box[key] = places_at_coords(lat, lon, radius, kind, display=display,
+                                        city_hint=city_hint, tail_timeout=tail_timeout)
+        except Exception:
+            box[key] = (None, None, "search failed")
+
+    primary_t = threading.Thread(target=_run, args=("primary", radius_miles), daemon=True)
+    supp_t = threading.Thread(target=_run, args=("supp", FETCH_RADIUS), daemon=True)
+    primary_t.start()
+    supp_t.start()
+    primary_t.join()
+    centre, results, error = box.get("primary", (None, None, "search failed"))
+    # The supplemental fetch is a bonus, never a blocker: give it a
+    # short grace past the primary's finish, then go with what we have.
+    supp_t.join(timeout=6)
+    supp = box.get("supp")
+    if supp and supp[1]:
+        merged = _merge_fetch_display(results, supp[1], radius_miles)
+        if merged:
+            return centre, merged, None
+    return centre, results, error
+
 
 # ---------------------------------------------------------------- rendering
 CSS = """
@@ -6867,6 +6924,10 @@ def load_search_cache(user_id, kind, checkin):
     return row["radius"], centre, results
 
 SEARCH_RADIUS = {"hotel": 10, "restaurant": 10, "attraction": 10}
+# Supplemental wide fetch (Bobby's fetch-25 / display-10 design,
+# 2026-12-21): searches also run at this radius and the union is cut
+# back to SEARCH_RADIUS before display — see places_at_coords_display.
+FETCH_RADIUS = 25
 
 def _gps_cache_lookup(user_id, kind, lat, lon, radius):
     """Cached results for a repeat Search at the same spot (rounded coords).
@@ -6977,7 +7038,7 @@ def at_location_section(kind, user):
                 centre = (lat, lon, "your current location")
                 data = (centre, cached, None, radius, place)
             else:
-                centre, results, error = places_at_coords(
+                centre, results, error = places_at_coords_display(
                     lat, lon, radius, kind, display="your current location", city_hint=city or "")
                 if results is not None:
                     save_search_cache(user["id"], kind, place, radius, centre, results)
@@ -6995,7 +7056,7 @@ def at_location_section(kind, user):
                 if cached is not None:
                     data = ((alat, alon, display), cached, None, radius, place)
                 else:
-                    centre, results, error = places_at_coords(
+                    centre, results, error = places_at_coords_display(
                         alat, alon, radius, kind, display=display, city_hint=checkin["city"] or "")
                     if results is not None:
                         save_search_cache(user["id"], kind, place, radius, centre, results)
