@@ -1458,10 +1458,17 @@ def _yelp_parse(data, lat, lon, radius_miles, kind):
         if kind == "hotel":
             # Yelp pads thin hotel results with non-lodging businesses
             # (a golf club, a highway rest area). A real hotel's FIRST
-            # Yelp category is "hotels"; anything else is not a hotel.
+            # Yelp category is "hotels"; anything else is not a hotel —
+            # unless "hotels" appears later in its categories AND the
+            # name itself carries a lodging/brand word (Hotel Chaco is
+            # filed by Yelp as venues first, hotels second, and the
+            # first-category rule alone dropped a real hotel).
             cats = b.get("categories") or []
-            if not cats or cats[0].get("alias") != "hotels":
-                continue
+            aliases = [c.get("alias") for c in cats]
+            if not aliases or aliases[0] != "hotels":
+                if "hotels" not in aliases or \
+                        not _HOTEL_NAME_RE.search(b.get("name") or ""):
+                    continue
         loc = b.get("location") or {}
         address = _short_address(loc.get("address1"), loc.get("city"),
                                  _state_code(loc.get("state")))
