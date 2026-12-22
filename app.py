@@ -3524,7 +3524,7 @@ var rs = document.getElementById("ring_sound"); if(rs){ rs.value = ringSound(); 
 
 NATIVE_PUSH_JS = """
 <script>
-(function(){ try{ if(!(window.Capacitor && Capacitor.getPlatform && Capacitor.getPlatform() !== "web" && Capacitor.Plugins && Capacitor.Plugins.PushNotifications)) return; var pn = Capacitor.Plugins.PushNotifications; pn.checkPermissions().then(function(res){ if(!(res && res.receive === "granted")) return; if(Capacitor.getPlatform() === "android" && pn.createChannel){ pn.createChannel({ id: "btwnflghts_alerts", name: "Messages & alerts", description: "New messages and check-in alerts", importance: 5, visibility: 1, vibration: true }).catch(function(){}); } pn.addListener("registration", function(t){ fetch("/push/native-subscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ platform: Capacitor.getPlatform(), token: t.value }) }).catch(function(){}); }); pn.register(); }).catch(function(){}); }catch(e){} })();
+(function(){ try{ if(!(window.Capacitor && Capacitor.getPlatform && Capacitor.getPlatform() !== "web" && Capacitor.Plugins && Capacitor.Plugins.PushNotifications)) return; var pn = Capacitor.Plugins.PushNotifications; pn.checkPermissions().then(function(res){ if(!(res && res.receive === "granted")) return; if(Capacitor.getPlatform() === "android" && pn.createChannel){ pn.createChannel({ id: "btwnflghts_alerts", name: "Messages & alerts", description: "New messages and check-in alerts", importance: 5, visibility: 1, vibration: true }).catch(function(){}); } pn.addListener("registration", function(t){ window._pccNativeToken = t.value; fetch("/push/native-subscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ platform: Capacitor.getPlatform(), token: t.value }) }).catch(function(){}); }); pn.register(); }).catch(function(){}); }catch(e){} })();
 </script>
 """
 
@@ -3537,11 +3537,11 @@ function pccIsIOS(){ return /iPhone|iPad|iPod/.test(navigator.userAgent) || (nav
 function pccStandalone(){ return window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true; }
 function pccNativePlugin(){ try{ if(window.Capacitor && Capacitor.getPlatform && Capacitor.getPlatform() !== "web" && Capacitor.Plugins && Capacitor.Plugins.PushNotifications) return Capacitor.Plugins.PushNotifications; }catch(e){} return null; }
 var _pccNativeToken = null; var _pccNativeListening = false;
-function pccNativeListen(){ if(_pccNativeListening) return; var pn = pccNativePlugin(); if(!pn) return; _pccNativeListening = true; pn.addListener("registration", function(t){ _pccNativeToken = t.value; fetch("/push/native-subscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ platform: Capacitor.getPlatform(), token: t.value }) }).catch(function(){}); }); pn.addListener("registrationError", function(){}); }
-function pccNativeRefresh(){ var pn = pccNativePlugin(); pn.checkPermissions().then(function(res){ var st = res && res.receive; if(st === "granted"){ pccNativeListen(); pn.register(); pccPushStatus("Push notifications are on for this device."); pccPushButtons(true); } else if(st === "denied"){ pccPushStatus("Notifications are blocked for BtwnFlghts — allow them in your phone's Settings, then come back here."); var e = document.getElementById("push_enable"); if(e) e.style.display = "none"; var d = document.getElementById("push_disable"); if(d) d.style.display = "none"; } else { pccPushStatus("Push notifications are off."); pccPushButtons(false); } }).catch(function(){ pccPushStatus("Push notifications are off."); pccPushButtons(false); }); }
+function pccNativeListen(){ if(_pccNativeListening) return; var pn = pccNativePlugin(); if(!pn) return; _pccNativeListening = true; pn.addListener("registration", function(t){ _pccNativeToken = t.value; window._pccNativeToken = t.value; fetch("/push/native-subscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ platform: Capacitor.getPlatform(), token: t.value }) }).then(function(r){ if(r && r.ok){ pccPushStatus("Push notifications are on for this device."); pccPushButtons(true); } else { pccPushStatus("Couldn't turn push on — try again."); pccPushButtons(false); } }).catch(function(){ pccPushStatus("Couldn't turn push on — try again."); pccPushButtons(false); }); }); pn.addListener("registrationError", function(){ pccPushStatus("Couldn't turn push on — try again."); pccPushButtons(false); }); }
+function pccNativeRefresh(){ var pn = pccNativePlugin(); pn.checkPermissions().then(function(res){ var st = res && res.receive; if(st === "granted"){ pccNativeListen(); pccPushStatus("Turning push on for this device…"); pn.register(); } else if(st === "denied"){ pccPushStatus("Notifications are blocked for BtwnFlghts — allow them in your phone's Settings, then come back here."); var e = document.getElementById("push_enable"); if(e) e.style.display = "none"; var d = document.getElementById("push_disable"); if(d) d.style.display = "none"; } else { pccPushStatus("Push notifications are off."); pccPushButtons(false); } }).catch(function(){ pccPushStatus("Push notifications are off."); pccPushButtons(false); }); }
 function pccNativeChannel(){ try{ var pn = pccNativePlugin(); if(pn && Capacitor.getPlatform() === "android" && pn.createChannel){ pn.createChannel({ id: "btwnflghts_alerts", name: "Messages & alerts", description: "New messages and check-in alerts", importance: 5, visibility: 1, vibration: true }).catch(function(){}); } }catch(e){} }
-function pccNativeEnable(){ var pn = pccNativePlugin(); pn.requestPermissions().then(function(res){ if(res && res.receive === "granted"){ pccNativeChannel(); pccNativeListen(); return pn.register().then(function(){ pccPushStatus("Push notifications are on for this device."); pccPushButtons(true); }); } pccPushStatus("Notifications not allowed."); }).catch(function(){ pccPushStatus("Couldn't turn push on — try again."); }); }
-function pccNativeDisable(){ var pn = pccNativePlugin(); var tok = _pccNativeToken; pn.unregister().then(function(){ if(tok){ fetch("/push/native-unsubscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: tok }) }).catch(function(){}); } _pccNativeToken = null; pccPushStatus("Push notifications are off."); pccPushButtons(false); }).catch(function(){ pccPushStatus("Couldn't turn push off — try again."); }); }
+function pccNativeEnable(){ var pn = pccNativePlugin(); pn.requestPermissions().then(function(res){ if(res && res.receive === "granted"){ pccNativeChannel(); pccNativeListen(); pccPushStatus("Turning push on for this device…"); return pn.register(); } pccPushStatus("Notifications not allowed."); }).catch(function(){ pccPushStatus("Couldn't turn push on — try again."); }); }
+function pccNativeDisable(){ var pn = pccNativePlugin(); var tok = _pccNativeToken || window._pccNativeToken || null; pn.unregister().then(function(){ if(tok){ fetch("/push/native-unsubscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: tok }) }).catch(function(){}); } _pccNativeToken = null; pccPushStatus("Push notifications are off."); pccPushButtons(false); }).catch(function(){ pccPushStatus("Couldn't turn push off — try again."); }); }
 function pccPushRefresh(){ if(pccNativePlugin()){ pccNativeRefresh(); return; } var e=document.getElementById("push_enable"); if(pccIsIOS() && !pccStandalone()){ pccPushStatus("On iPhone or iPad: add this app to your Home Screen first (Share → Add to Home Screen), then open it from the Home Screen and turn notifications on there."); if(e) e.style.display="none"; var d=document.getElementById("push_disable"); if(d) d.style.display="none"; return; } if(!("serviceWorker" in navigator) || !("PushManager" in window)){ pccPushStatus(pccIsIOS() ? "Push notifications need iOS 16.4 or later." : "Push isn't supported in this browser."); if(e) e.style.display="none"; return; } navigator.serviceWorker.ready.then(function(reg){ return reg.pushManager.getSubscription(); }).then(function(sub){ pccPushStatus(sub ? "Push notifications are on for this device." : "Push notifications are off."); pccPushButtons(!!sub); }).catch(function(){ pccPushStatus("Push notifications are off."); pccPushButtons(false); }); }
 function pccPushEnable(){ if(pccNativePlugin()){ pccNativeEnable(); return; } if(Notification.permission === "denied"){ pccPushStatus("Notifications are blocked for this site — allow them in your browser settings, then try again."); return; } Notification.requestPermission().then(function(perm){ if(perm !== "granted"){ pccPushStatus("Notifications not allowed."); return; } return fetch("/push/vapid-public-key").then(function(r){ return r.json(); }).then(function(d){ if(!d.public_key) throw new Error("no key"); return navigator.serviceWorker.ready.then(function(reg){ return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pccB64ToU8(d.public_key) }); }); }).then(function(sub){ return fetch("/push/subscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sub.toJSON()) }).then(function(){ pccPushStatus("Push notifications are on for this device."); pccPushButtons(true); }); }); }).catch(function(){ pccPushStatus("Couldn't turn push on — try again."); }); }
 function pccPushDisable(){ if(pccNativePlugin()){ pccNativeDisable(); return; } navigator.serviceWorker.ready.then(function(reg){ return reg.pushManager.getSubscription(); }).then(function(sub){ if(!sub) return null; var ep = sub.endpoint; return sub.unsubscribe().then(function(){ return fetch("/push/unsubscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: ep }) }); }); }).then(function(){ pccPushStatus("Push notifications are off."); pccPushButtons(false); }).catch(function(){ pccPushStatus("Couldn't turn push off — try again."); }); }
@@ -6388,9 +6388,8 @@ def board():
                             # arrives as a push; email is only the fallback
                             # when the friend has no push route — the same
                             # rule as message notifications.
-                            _send_push(fr["id"], f"{user['name']} checked in at {code} / {city}",
-                                       f"{user['name']} just checked in at {code} / {city}, where you are checked in too.", "/")
-                            if _has_push_route(db, fr["id"]):
+                            if _send_push(fr["id"], f"{user['name']} checked in at {code} / {city}",
+                                       f"{user['name']} just checked in at {code} / {city}, where you are checked in too.", "/"):
                                 continue
                         send_email(fr["email"], f"{user['name']} checked in at {code} / {city}",
                                    f"{user['name']} just checked in at {code} / {city}, where you are checked in too.\n\n"
@@ -8513,11 +8512,10 @@ def _sweep_stale_checkins_once():
         if not _stale_due(c, has_push):
             continue
         city = c["city"] or c["airport_code"]
-        if has_push:
-            _send_push(uid, "BtwnFlghts",
+        if has_push and _send_push(uid, "BtwnFlghts",
                        "Still in %s? You've been checked in there for over two "
                        "weeks - tap to confirm you're still there or update "
-                       "your check-in." % city, "/")
+                       "your check-in." % city, "/"):
             db.execute("UPDATE checkins SET stale_notified_at = CURRENT_TIMESTAMP "
                        "WHERE id = ?", (c["id"],))
         else:
@@ -8637,9 +8635,8 @@ def _notify_message(sender, to_id, body, thread_url=None):
     if not to_user:
         return
     # The push itself carries no content: the message is only visible after login.
-    _send_push(to_id, "BtwnFlghts", "You have a new message. Log in to read it.",
-               f"/messages/{sender['id']}")
-    if _has_push_route(db, to_id):
+    if _send_push(to_id, "BtwnFlghts", "You have a new message. Log in to read it.",
+               f"/messages/{sender['id']}"):
         return
     if thread_url is None:
         thread_url = request.host_url.rstrip("/") + url_for("conversation", user_id=sender["id"])
@@ -8679,9 +8676,8 @@ def _notify_group_message(sender, group, body, thread_url):
         (group["id"], sender["id"])).fetchall()
     path = f"/messages/group/{group['id']}"
     for to_user in rows:
-        _send_push(to_user["id"], "BtwnFlghts",
-                   "You have a new message. Log in to read it.", path)
-        if _has_push_route(db, to_user["id"]):
+        if _send_push(to_user["id"], "BtwnFlghts",
+                   "You have a new message. Log in to read it.", path):
             continue
         title = _group_title(db, group, to_user["id"])
         send_email(to_user["email"],
@@ -8718,9 +8714,8 @@ def _notify_group_added(creator, group, added_ids, thread_url):
                              (uid,)).fetchone()
         if not to_user:
             continue
-        _send_push(to_user["id"], "BtwnFlghts",
-                   "You've been added to a group on BtwnFlghts.", path)
-        if _has_push_route(db, to_user["id"]):
+        if _send_push(to_user["id"], "BtwnFlghts",
+                   "You've been added to a group on BtwnFlghts.", path):
             continue
         title = _group_title(db, group, to_user["id"])
         send_email(to_user["email"],
