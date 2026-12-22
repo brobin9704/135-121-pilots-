@@ -3476,6 +3476,9 @@ function msgSound(){ return localStorage.getItem("pcc_msg_sound") || "chime"; }
 function ringSound(){ return localStorage.getItem("pcc_ring_sound") || "phone"; }
 function ring(){ playPattern(ringSound()); }
 function ding(){ playPattern(msgSound()); }
+function playPatternOr(key, fallback){ var ctx = ensureAudio(); if(!ctx){ if(fallback) fallback(); return; } if(ctx.state === "running"){ playPattern(key); return; } var p = null; try{ p = ctx.resume(); }catch(e){} if(p && p.then){ p.then(function(){ if(ctx.state === "running"){ playPattern(key); } else if(fallback){ fallback(); } }).catch(function(){ if(fallback) fallback(); }); } else if(fallback){ fallback(); } }
+function dingOr(fallback){ playPatternOr(msgSound(), fallback); }
+function ringOr(fallback){ playPatternOr(ringSound(), fallback); }
 function audioAwake(){ return !!(ac && ac.state === "running"); }
 window.pccSendBlip = function(){ if(soundsOn()){ sendTone(); } };
 function requestSystemSound(title, body, url){
@@ -3492,8 +3495,8 @@ function bannerLink(text, url){ tag(text, url); }
 function check(){ if(document.visibilityState !== "visible") return; fetch("/api/updates").then(function(r){ return r.json(); }).then(function(d){
 if(!primed){ primed = true; lastCheckin = d.checkin_id; lastUnread = d.unread; d.friends.forEach(function(f){ seen[f.id] = 1; }); return; }
 if(d.checkin_id !== lastCheckin){ lastCheckin = d.checkin_id; seen = {}; d.friends.forEach(function(f){ seen[f.id] = 1; }); lastUnread = d.unread; return; }
-d.friends.forEach(function(f){ if(!seen[f.id]){ seen[f.id] = 1; if(soundsOn()){ if(!audioAwake()){ requestSystemSound(f.name + " checked in at " + f.airport + " / " + f.city, f.name + " just checked in at " + f.airport + " / " + f.city + ", where you are checked in too.", "/"); } ring(); } banner("🔔 " + f.name + " just checked in at " + f.airport + " · " + f.city); } });
-if(d.unread > lastUnread){ var target = d.latest_from_id ? "/messages/" + d.latest_from_id : "/"; var pushedAt = pushAlertAt[target]; if(pushedAt && (Date.now() - pushedAt) < 15000){ delete pushAlertAt[target]; /* a foreground push already alerted for this conversation */ } else { var watching = !!(d.latest_from_id && window.location.pathname === target); if(soundsOn() && !watching){ if(audioAwake()){ ding(); } else { requestSystemSound("BtwnFlghts", "You have a new message. Log in to read it.", target); } } banner("💬 New message" + (d.latest_from ? " from " + d.latest_from : "")); } }
+d.friends.forEach(function(f){ if(!seen[f.id]){ seen[f.id] = 1; if(soundsOn()){ (function(f){ ringOr(function(){ requestSystemSound(f.name + " checked in at " + f.airport + " / " + f.city, f.name + " just checked in at " + f.airport + " / " + f.city + ", where you are checked in too.", "/"); }); })(f); } banner("🔔 " + f.name + " just checked in at " + f.airport + " · " + f.city); } });
+if(d.unread > lastUnread){ var target = d.latest_from_id ? "/messages/" + d.latest_from_id : "/"; var pushedAt = pushAlertAt[target]; if(pushedAt && (Date.now() - pushedAt) < 15000){ delete pushAlertAt[target]; /* a foreground push already alerted for this conversation */ } else { var watching = !!(d.latest_from_id && window.location.pathname === target); if(soundsOn() && !watching){ dingOr(function(){ requestSystemSound("BtwnFlghts", "You have a new message. Log in to read it.", target); }); } banner("💬 New message" + (d.latest_from ? " from " + d.latest_from : "")); } }
 lastUnread = d.unread;
 }).catch(function(){}); }
 setInterval(check, 10000);
@@ -3507,8 +3510,9 @@ if ("serviceWorker" in navigator) {
    message sound the poller uses. On the very conversation it points to, stay
    silent (that thread's own live poller shows the message). Stamp the
    conversation so the poller does not alert a second time for it. */
-(function(){ try{ if(!(window.Capacitor && Capacitor.getPlatform && Capacitor.getPlatform() !== "web" && Capacitor.Plugins && Capacitor.Plugins.PushNotifications)) return; var pn = Capacitor.Plugins.PushNotifications; if(pn.__pccFgBound) return; pn.__pccFgBound = true; pn.addListener("pushNotificationReceived", function(n){ try{ var data = (n && n.data) || {}; var url = data.url || data.path || (n && n.url) || ""; if(typeof url !== "string" || url.indexOf("/messages/") !== 0) return; if(window.location.pathname === url) return; pushAlertAt[url] = Date.now(); if(soundsOn()){ if(audioAwake()){ ding(); } else { requestSystemSound("BtwnFlghts", "You have a new message. Log in to read it.", url); } } bannerLink("💬 New message", url); }catch(e){} }); }catch(e){} })();
+(function(){ try{ if(!(window.Capacitor && Capacitor.getPlatform && Capacitor.getPlatform() !== "web" && Capacitor.Plugins && Capacitor.Plugins.PushNotifications)) return; var pn = Capacitor.Plugins.PushNotifications; if(pn.__pccFgBound) return; pn.__pccFgBound = true; pn.addListener("pushNotificationReceived", function(n){ try{ var data = (n && n.data) || {}; var url = data.url || data.path || (n && n.url) || ""; if(typeof url !== "string" || url.indexOf("/messages/") !== 0) return; if(window.location.pathname === url) return; pushAlertAt[url] = Date.now(); if(soundsOn()){ dingOr(function(){ requestSystemSound("BtwnFlghts", "You have a new message. Log in to read it.", url); }); } bannerLink("💬 New message", url); }catch(e){} }); }catch(e){} })();
 document.addEventListener("visibilitychange", function(){ if(document.visibilityState === "visible"){ ensureAudio(); check(); } });
+try{ if(window.Capacitor && Capacitor.getPlatform && Capacitor.getPlatform() !== "web"){ ensureAudio(); } }catch(e){}
 check();
 var t = document.getElementById("sound_toggle"); if(t){ t.textContent = on ? "🔔" : "🔕"; }
 window.pccToggleSound = function(btn){ on = !on; localStorage.setItem("pcc_sounds", on ? "on" : "off"); btn.textContent = on ? "🔔" : "🔕"; };
