@@ -3456,6 +3456,7 @@ SOUND_JS = """
 var on = localStorage.getItem("pcc_sounds") !== "off";
 function soundsOn(){ return localStorage.getItem("pcc_sounds") !== "off"; }
 var seen = {}, lastCheckin = null, lastUnread = null, primed = false, ac = null;
+var pushAlertAt = {}; /* conversation path -> time a foreground push alerted for it (poller dedupe) */
 function ensureAudio(){ if(!ac){ try{ ac = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ return null; } } if(ac && (ac.state === "suspended" || ac.state === "interrupted")){ var p = ac.resume(); if(p && p.catch){ p.catch(function(){}); } } return ac; }
 ["pointerdown", "touchend", "keydown"].forEach(function(ev){ document.addEventListener(ev, function(){ ensureAudio(); }, {once: true, passive: true}); });
 function tone(f, delay, dur, vol){ var ctx = ensureAudio(); if(!ctx || ctx.state !== "running") return; var o = ctx.createOscillator(), g = ctx.createGain(); o.type = "sine"; o.frequency.value = f; var t = ctx.currentTime + delay; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol || 0.25, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + dur + 0.05); }
@@ -3485,12 +3486,14 @@ function requestSystemSound(title, body, url){
     if(navigator.serviceWorker && navigator.serviceWorker.ready){ navigator.serviceWorker.ready.then(function(reg){ if(reg && reg.active){ reg.active.postMessage(msg); } }).catch(function(){}); }
   }catch(_){}
 }
-function banner(text){ var b = document.getElementById("pcc_alert"); if(!b){ b = document.createElement("div"); b.id = "pcc_alert"; b.style.cssText = "position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:#0f172a;color:#fff;padding:10px 14px;border-radius:10px;z-index:9999;box-shadow:0 4px 16px rgba(0,0,0,.3);max-width:92%;text-align:center"; b.onclick = function(){ b.remove(); }; document.body.appendChild(b); } b.textContent = text + "  (tap to dismiss)"; }
+function tag(text, url){ var b = document.getElementById("pcc_alert"); if(!b){ b = document.createElement("div"); b.id = "pcc_alert"; b.style.cssText = "position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:#0f172a;color:#fff;padding:10px 14px;border-radius:10px;z-index:9999;box-shadow:0 4px 16px rgba(0,0,0,.3);max-width:92%;text-align:center"; document.body.appendChild(b); } if(url){ b.textContent = text + "  (tap to open)"; b.onclick = function(){ b.remove(); window.location.href = url; }; } else { b.textContent = text + "  (tap to dismiss)"; b.onclick = function(){ b.remove(); }; } }
+function banner(text){ tag(text, null); }
+function bannerLink(text, url){ tag(text, url); }
 function check(){ if(document.visibilityState !== "visible") return; fetch("/api/updates").then(function(r){ return r.json(); }).then(function(d){
 if(!primed){ primed = true; lastCheckin = d.checkin_id; lastUnread = d.unread; d.friends.forEach(function(f){ seen[f.id] = 1; }); return; }
 if(d.checkin_id !== lastCheckin){ lastCheckin = d.checkin_id; seen = {}; d.friends.forEach(function(f){ seen[f.id] = 1; }); lastUnread = d.unread; return; }
 d.friends.forEach(function(f){ if(!seen[f.id]){ seen[f.id] = 1; if(soundsOn()){ if(!audioAwake()){ requestSystemSound(f.name + " checked in at " + f.airport + " / " + f.city, f.name + " just checked in at " + f.airport + " / " + f.city + ", where you are checked in too.", "/"); } ring(); } banner("🔔 " + f.name + " just checked in at " + f.airport + " · " + f.city); } });
-if(d.unread > lastUnread){ var watching = !!(d.latest_from_id && window.location.pathname === "/messages/" + d.latest_from_id); if(soundsOn() && !watching){ if(audioAwake()){ ding(); } else { requestSystemSound("BtwnFlghts", "You have a new message. Log in to read it.", d.latest_from_id ? "/messages/" + d.latest_from_id : "/"); } } banner("💬 New message" + (d.latest_from ? " from " + d.latest_from : "")); }
+if(d.unread > lastUnread){ var target = d.latest_from_id ? "/messages/" + d.latest_from_id : "/"; var pushedAt = pushAlertAt[target]; if(pushedAt && (Date.now() - pushedAt) < 15000){ delete pushAlertAt[target]; /* a foreground push already alerted for this conversation */ } else { var watching = !!(d.latest_from_id && window.location.pathname === target); if(soundsOn() && !watching){ if(audioAwake()){ ding(); } else { requestSystemSound("BtwnFlghts", "You have a new message. Log in to read it.", target); } } banner("💬 New message" + (d.latest_from ? " from " + d.latest_from : "")); } }
 lastUnread = d.unread;
 }).catch(function(){}); }
 setInterval(check, 10000);
@@ -3499,6 +3502,12 @@ if ("serviceWorker" in navigator) {
     if (ev.data && ev.data.type === "pcc-push") { check(); }
   });
 }
+/* Native app only: a push that arrives while the app is in the foreground is
+   handed to JS with NO system banner, so surface it here with the same tag +
+   message sound the poller uses. On the very conversation it points to, stay
+   silent (that thread's own live poller shows the message). Stamp the
+   conversation so the poller does not alert a second time for it. */
+(function(){ try{ if(!(window.Capacitor && Capacitor.getPlatform && Capacitor.getPlatform() !== "web" && Capacitor.Plugins && Capacitor.Plugins.PushNotifications)) return; var pn = Capacitor.Plugins.PushNotifications; if(pn.__pccFgBound) return; pn.__pccFgBound = true; pn.addListener("pushNotificationReceived", function(n){ try{ var data = (n && n.data) || {}; var url = data.url || data.path || (n && n.url) || ""; if(typeof url !== "string" || url.indexOf("/messages/") !== 0) return; if(window.location.pathname === url) return; pushAlertAt[url] = Date.now(); if(soundsOn()){ if(audioAwake()){ ding(); } else { requestSystemSound("BtwnFlghts", "You have a new message. Log in to read it.", url); } } bannerLink("💬 New message", url); }catch(e){} }); }catch(e){} })();
 document.addEventListener("visibilitychange", function(){ if(document.visibilityState === "visible"){ ensureAudio(); check(); } });
 check();
 var t = document.getElementById("sound_toggle"); if(t){ t.textContent = on ? "🔔" : "🔕"; }
