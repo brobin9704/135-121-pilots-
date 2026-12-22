@@ -8553,8 +8553,13 @@ def push_native_subscribe():
     if platform not in ("android", "ios") or not (10 <= len(token) <= 4096):
         return jsonify({"error": "bad token"}), 400
     db = get_db()
-    db.execute("DELETE FROM native_push_tokens WHERE token=?", (token,))
-    db.execute("INSERT INTO native_push_tokens (user_id, platform, token) VALUES (?,?,?)",
+    # Single atomic upsert: the old DELETE-then-INSERT raced when the app
+    # fired two subscribes for the same token in the same second (page-load
+    # auto-register + profile Enable) — both DELETEs landed, then the second
+    # INSERT hit the UNIQUE constraint on token and returned a 500.
+    db.execute("INSERT INTO native_push_tokens (user_id, platform, token) VALUES (?,?,?) "
+               "ON CONFLICT(token) DO UPDATE SET user_id=excluded.user_id, "
+               "platform=excluded.platform",
                (user["id"], platform, token))
     db.commit()
     return jsonify({"ok": True})
