@@ -8195,7 +8195,7 @@ def _send_web_push(user_id, title, body, url="/"):
                 webpush({"endpoint": s["endpoint"], "keys": {"p256dh": s["p256dh"], "auth": s["auth"]}},
                         data=payload,
                         vapid_private_key=priv,
-                        vapid_claims={"sub": "https://pilots-135-121.onrender.com"})
+                        vapid_claims={"sub": "https://btwnflghts.com"})
                 sent = True
             except WebPushException as e:
                 if e.response is not None and e.response.status_code in (404, 410):
