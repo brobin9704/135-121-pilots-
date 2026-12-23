@@ -3019,7 +3019,7 @@ def page(title, user, body, flash=None, error=None, chat=False):
       {fonts_head}
       <title>{{{{ title }}}} - BtwnFlghts</title><style>{CSS}</style>
       <script>try{{var t=localStorage.getItem('pcc_theme');if(t==='light')document.documentElement.classList.add('light');if(localStorage.getItem('pcc_map_hidden')==='1')document.documentElement.classList.add('hide-resultsmap');}}catch(e){{}}</script>{TZ_JS}</head>
-      <body{lock_cls}><div class="{wrap_cls}">{chrome}{msg}{err}{body}{after}<div class="page-foot" style="text-align:center;color:#7d94b0;font-size:12px;padding:20px 0 28px">© 2026 BtwnFlghts · Version 1.5<div style="font-size:13px;margin-top:6px"><a href="/how-it-works" style="color:#7d94b0">How BtwnFlghts works</a> · <a href="/privacy" style="color:#7d94b0">Privacy</a> · <a href="/terms" style="color:#7d94b0">Terms</a></div></div></div></body></html>""",
+      <body{lock_cls}><div class="{wrap_cls}">{chrome}{msg}{err}{body}{after}<div class="page-foot" style="text-align:center;color:#7d94b0;font-size:12px;padding:20px 0 28px">© 2026 BtwnFlghts · Version 1.6<div style="font-size:13px;margin-top:6px"><a href="/how-it-works" style="color:#7d94b0">How BtwnFlghts works</a> · <a href="/privacy" style="color:#7d94b0">Privacy</a> · <a href="/terms" style="color:#7d94b0">Terms</a></div></div></div></body></html>""",
       title=title)
 
 def esc(s):
@@ -4402,7 +4402,7 @@ def login_page(error=None):
       <p class="reg"><a href="/forgot-password">Forgot password?</a></p>
       <p class="reg"><a href="/resend-verification">Didn't get a verification email?</a></p>
       <p class="reg">No account yet? <a href="/register">Register</a></p>
-      <p class="copy">© 2026 BtwnFlghts · Version 1.5</p>
+      <p class="copy">© 2026 BtwnFlghts · Version 1.6</p>
       <p class="footlinks"><a href="/how-it-works">How BtwnFlghts works</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p></div>
       <script>var _lf=document.getElementById('login_form');var _lb=document.getElementById('login_btn');_lf.addEventListener('keydown',function(e){{if(e.key==='Enter'){{e.preventDefault();}}}});_lb.addEventListener('click',function(){{if(_lf.checkValidity()){{_lb.disabled=true;_lf.submit();}}else{{_lf.reportValidity();}}}});var _pw=document.getElementById('pw');var _pt=document.getElementById('pw_toggle');_pt.addEventListener('click',function(){{var show=_pw.type==='password';_pw.type=show?'text':'password';_pt.textContent=show?'Hide':'Show';}});</script>
       </body></html>""")
