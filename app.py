@@ -4580,6 +4580,13 @@ def landing_page():
     html = html.replace(
         "Crew-rated hotels, restaurants, attractions and FBOs near the airport, reviewed by pilots \u2014 plus see which friends are in the area. Free, for pilots and crew.",
         "See where your friends are, find crew-reviewed hotels and food near your layover, and message your crew \u2014 all in one place. Free, for pilots and crew.")
+    html = html.replace(
+        "</head>",
+        '<link rel="canonical" href="https://btwnflghts.com/">'
+        '<script type="application/ld+json">'
+        '{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://btwnflghts.com/#organization","name":"BtwnFlghts","alternateName":"Between Flights","url":"https://btwnflghts.com/","logo":"https://btwnflghts.com/static/logo-words.webp","slogan":"Life Happens Between Flights."},{"@type":"WebSite","@id":"https://btwnflghts.com/#website","url":"https://btwnflghts.com/","name":"BtwnFlghts","publisher":{"@id":"https://btwnflghts.com/#organization"}},{"@type":"MobileApplication","name":"BtwnFlghts","operatingSystem":"iOS","applicationCategory":"TravelApplication","url":"https://apps.apple.com/us/app/btwnflghts/id6845087526","description":"The layover app for pilots & crew: see where your friends are, find crew-reviewed hotels and food near your layover, and message your crew.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"publisher":{"@id":"https://btwnflghts.com/#organization"}}]}'
+        "</script></head>",
+        1)
     return html
 
 
