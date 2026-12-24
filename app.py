@@ -79,6 +79,18 @@ try:
                 _f.write(_raw)
 except Exception:
     pass
+# The landing hub cards' place photos ship the same way; decode them too.
+try:
+    _photos_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "place-photos")
+    if os.path.isdir(_photos_dir):
+        for _fn in os.listdir(_photos_dir):
+            if _fn.endswith(".jpg.b64"):
+                with open(os.path.join(_photos_dir, _fn), "rb") as _f:
+                    _raw = base64.b64decode(_f.read())
+                with open(os.path.join(_photos_dir, _fn[:-4]), "wb") as _f:
+                    _f.write(_raw)
+except Exception:
+    pass
 # Database: Postgres when DATABASE_URL is set (production, e.g. Render),
 # otherwise a local SQLite file (development).
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
@@ -4866,6 +4878,26 @@ def _landing_miles(lat1, lon1, lat2, lon2):
     return 3958.8 * 2 * math.asin(math.sqrt(a))
 
 
+# Real photos for the places currently shown in the landing hub browser,
+# self-hosted under static/place-photos/ (they ship as .jpg.b64 files and
+# are decoded at startup). Keyed by hub + normalized place name; places
+# without a mapped photo keep the designed fallback thumbnail panel.
+def _landing_norm_name(name):
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", (name or "").lower()).split())
+
+
+_LANDING_PLACE_PHOTOS = {
+    ("dtw", "the henry autograph collection"): "the-henry-dearborn.jpg",
+    ("dtw", "charleys philly steaks"): "charleys-dtw.jpg",
+    ("dtw", "totoro"): "totoro-ann-arbor.jpg",
+    ("ord", "doubletree"): "doubletree-ohare.jpg",
+    ("ord", "taco loco"): "tacos-locos-schiller-park.jpg",
+    ("atl", "doubletree"): "doubletree-atlanta-airport.jpg",
+    ("atl", "noodles company"): "noodles-and-company.jpg",
+    ("atl", "jpresso"): "jpresso-hapeville.jpg",
+}
+
+
 def _landing_hub_data():
     """The hub browser's data, keyed by hub: up to 2 reviewed places per
     category from real member reviews filed under the hub's airport
@@ -4912,6 +4944,11 @@ def _landing_hub_data():
                 "stars": int(r["rating"] or 0),
                 "by": _landing_member_label(r["reviewer_position"]),
             }
+            _photo = _LANDING_PLACE_PHOTOS.get(
+                (hub["key"], _landing_norm_name(r["place_name"])))
+            if _photo:
+                card["img"] = "/static/place-photos/" + _photo
+                card["alt"] = esc(r["place_name"])
             if (r["notes"] or "").strip():
                 card["quote"] = esc(_landing_trim(r["notes"], 240))
             else:
