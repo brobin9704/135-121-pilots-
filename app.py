@@ -4694,6 +4694,8 @@ html.light .place-card { box-shadow: 0 6px 18px rgba(10, 34, 57, .10); }
 .cards.filtered .pc-review { -webkit-line-clamp: unset; }
 .pc-review::before { content: "“"; color: var(--blue); font-weight: 800; }
 .pc-review::after { content: "”"; color: var(--blue); font-weight: 800; }
+.pc-tags { margin: 2px 0 0; display: flex; flex-wrap: wrap; gap: 5px; }
+.pc-tags span { font-size: .68rem; font-weight: 700; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 2px 8px; }
 .pc-by { margin-top: auto; padding-top: 3px; font-size: .74rem; color: var(--muted); font-weight: 700; display: flex; align-items: center; gap: 7px; }
 .pc-by .tick { color: var(--green); font-weight: 800; }
 .pc-empty { grid-column: 1 / -1; border: 1.5px dashed var(--line); border-radius: var(--radius); padding: 20px 22px; color: var(--muted); font-weight: 600; margin: 0; }
@@ -4816,7 +4818,8 @@ _LANDING_BEACON_JS = """<script>
 # visitors toggle a location (DTW / ORD / ATL), then a search category
 # (Hotels / Eats / Attractions / FBOs), and browse compact cards built
 # from REAL member reviews near that hub — place name, crew stars, a
-# trimmed quote and a role-only attribution ("Reviewed by a member
+# trimmed quote (star-only reviews show tags instead of a quote) and a
+# role-only attribution ("Reviewed by a member
 # pilot"), never a member's name. Reviews hidden by 3+ member reports
 # are excluded, as everywhere else. A hub/category with no reviewed
 # places simply shows fewer (or no) cards; nothing is invented.
@@ -4866,17 +4869,18 @@ def _landing_miles(lat1, lon1, lat2, lon2):
 def _landing_hub_data():
     """The hub browser's data, keyed by hub: up to 2 reviewed places per
     category from real member reviews filed under the hub's airport
-    codes or within 25 miles of it (best first: rating, then longest
-    note, then newest). All text is HTML-escaped here — the page script
-    injects it as markup."""
+    codes or within 25 miles of it. Reviews with written notes come
+    first (rating, then longest note, then newest); star-only reviews
+    (no notes) fill any remaining slots and render without a quote.
+    All text is HTML-escaped here — the page script injects it as
+    markup."""
     db = get_db()
     hidden = {row["review_id"] for row in db.execute(
         "SELECT review_id, COUNT(*) AS c FROM reports "
         "GROUP BY review_id HAVING COUNT(*) >= 3").fetchall()}
     rows = db.execute(
         """SELECT r.*, u.position AS reviewer_position FROM reviews r
-           JOIN users u ON u.id = r.user_id
-           WHERE TRIM(COALESCE(r.notes, '')) <> ''""").fetchall()
+           JOIN users u ON u.id = r.user_id""").fetchall()
     hubs = {}
     for hub in _LANDING_HUBS:
         cands = []
@@ -4894,22 +4898,27 @@ def _landing_hub_data():
             if code not in hub["codes"] and not (dist is not None and dist <= 25):
                 continue
             cands.append((r, dist))
-        cands.sort(key=lambda t: (-(t[0]["rating"] or 0),
+        cands.sort(key=lambda t: (0 if (t[0]["notes"] or "").strip() else 1,
+                                  -(t[0]["rating"] or 0),
                                   -len(t[0]["notes"] or ""), -t[0]["id"]))
-        by_kind, seen = {}, set()
+        by_kind = {}
         for r, dist in cands:
             kind = r["kind"]
-            key = (kind, " ".join((r["place_name"] or "").lower().split()))
-            if key in seen or len(by_kind.get(kind, [])) >= 2:
+            if len(by_kind.get(kind, [])) >= 2:
                 continue
-            seen.add(key)
             card = {
                 "cat": _LANDING_KIND_LABELS.get(kind, kind.title()),
                 "name": esc(r["place_name"]),
                 "stars": int(r["rating"] or 0),
-                "quote": esc(_landing_trim(r["notes"], 240)),
                 "by": _landing_member_label(r["reviewer_position"]),
             }
+            if (r["notes"] or "").strip():
+                card["quote"] = esc(_landing_trim(r["notes"], 240))
+            else:
+                tags = [esc(t.strip()) for t in (r["tags"] or "").split(",")
+                        if t.strip()]
+                if tags:
+                    card["tags"] = tags
             if dist is not None:
                 card["dist"] = "On airport" if dist < 0.1 else f"{dist:.1f} mi"
             by_kind.setdefault(kind, []).append(card)
@@ -4985,7 +4994,8 @@ function renderHub() {
     return '<article class="place-card">' + placeThumb(p) +
       '<div class="pc-body"><h3>' + p.name + '</h3>' +
       '<div class="pc-rate"><span class="stars">' + starRow(p.stars) + '</span><span>Crew reviewed</span></div>' +
-      '<p class="pc-review">' + p.quote + '</p>' +
+      (p.quote ? '<p class="pc-review">' + p.quote + '</p>' : '') +
+      (p.tags ? '<div class="pc-tags">' + p.tags.map(function (t) { return '<span>' + t + '</span>'; }).join("") + '</div>' : '') +
       '<div class="pc-by"><span class="tick">✓</span>' + p.by + '</div></div></article>';
   }).join("");
 }
