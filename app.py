@@ -66,6 +66,19 @@ try:
                     _f.write(_raw)
 except Exception:
     pass
+# The landing page's app-video loop and its poster frame ship the
+# same way; decode them too.
+try:
+    _static_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+    for _name in ("app-loop.mp4", "app-poster.jpg"):
+        _b64 = os.path.join(_static_dir, _name + ".b64")
+        if os.path.exists(_b64):
+            with open(_b64, "rb") as _f:
+                _raw = base64.b64decode(_f.read())
+            with open(os.path.join(_static_dir, _name), "wb") as _f:
+                _f.write(_raw)
+except Exception:
+    pass
 # Database: Postgres when DATABASE_URL is set (production, e.g. Render),
 # otherwise a local SQLite file (development).
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
@@ -4490,36 +4503,282 @@ def _landing_review_card(kind):
 
 
 _LANDING_CSS = """<style>
-.ld-hero{text-align:center;padding:28px 0 2px}
-.ld-logo{display:block;width:330px;max-width:88%;height:auto;margin:0 auto}
-.ld-tagline{font-family:'Poppins','Manrope',system-ui,sans-serif;font-style:italic;font-size:16.5px;color:#fff;margin:9px 0 0}
-html.light .ld-tagline{color:#0086E8}
-.ld-head{font-size:27px;text-align:center;margin:22px 0 8px}
-.ld-pitch{text-align:center;color:#cfe3f7;font-size:16px;line-height:1.55;max-width:520px;margin:0 auto}
-html.light .ld-pitch{color:#3d5a73}
-.ld-ctas{display:flex;gap:10px;max-width:520px;margin:20px auto 0}
-.ld-cta{flex:1;text-align:center;text-decoration:none;font-weight:700;font-size:16px;border-radius:10px;padding:13px 10px;min-height:44px;box-sizing:border-box;display:flex;align-items:center;justify-content:center}
-.ld-cta-primary{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff}
-.ld-cta-secondary{background:rgba(8,42,78,.82);color:#f2f8ff;border:1px solid rgba(140,200,255,.35)}
-html.light .ld-cta-secondary{background:#fff;color:#0c2531;border-color:#cbd5e1}
-html.light a.ld-cta-primary{color:#fff}
-html.light a.ld-cta-secondary{color:#0c2531}
-.ld-free{text-align:center;color:#a9cdec;font-size:13.5px;margin:10px 0 0}
-html.light .ld-free{color:#64748b}
-.ld-tiles{display:grid;grid-template-columns:1fr 1fr;gap:12px;max-width:640px;margin:22px auto 0}
-.ld-tile{background:rgba(6,34,64,.82);border:1px solid rgba(140,200,255,.22);border-radius:15px;padding:14px;text-align:left}
-html.light .ld-tile{background:#f4faf7;border-color:#cbd5e1;color:#0c2531}
-.ld-tile .e{font-size:24px;display:block;margin-bottom:6px}
-.ld-tile h3{font-size:15.5px;margin:0 0 4px}
-.ld-tile p{font-size:13.5px;line-height:1.5;color:#a9cdec;margin:0}
-html.light .ld-tile p{color:#64748b}
-.ld-reviews{max-width:640px;margin:26px auto 0}
-.ld-reviews h2{text-align:center;font-size:12.5px;letter-spacing:1.6px;color:#4fc3ff;margin:0 0 2px;font-family:'Manrope',system-ui,sans-serif;font-weight:700}
-html.light .ld-reviews h2{color:#0284c7}
-.ld-appstore{display:flex;background:#000;color:#fff;border:1px solid rgba(255,255,255,.4);border-radius:12px;padding:8px 20px;text-decoration:none;width:max-content;max-width:100%;margin:24px auto 2px;box-sizing:border-box}
-.ld-appstore .small{display:block;font-size:10.5px;line-height:1.15;color:#d4d4d4}
-.ld-appstore .big{display:block;font-size:19px;font-weight:700;line-height:1.2;color:#fff}
-@media(max-width:480px){.ld-cta{font-size:15px;padding:13px 4px}.ld-head{font-size:23px}}
+:root {
+  --navy: #0a2239;
+  --navy-2: #0e3a5f;
+  --navy-3: #0d4a7a;
+  --ink: #eef5fb;
+  --muted: #9db4c8;
+  --bg: #081a2c;
+  --bg-soft: #0b2c47;
+  --card: #102f4a;
+  --line: #1e4a6e;
+  --blue: #0086e8;
+  --blue-dark: #0057b8;
+  --sky: #7ec8ff;
+  --amber: #f2a007;
+  --green: #1d9e63;
+  --radius: 18px;
+  --shadow: 0 10px 30px rgba(0, 0, 0, .35);
+  --bottom-padding: 0px;
+}
+html.light {
+  --ink: #12283d;
+  --muted: #5d7186;
+  --bg: #ffffff;
+  --bg-soft: #edf4fa;
+  --card: #ffffff;
+  --line: #d7e5f1;
+  --shadow: 0 10px 30px rgba(10, 34, 57, .12);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  font-family: "Manrope", system-ui, -apple-system, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  line-height: 1.55;
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
+}
+h1, h2, h3 { font-family: "Poppins", "Manrope", sans-serif; }
+img { display: block; max-width: 100%; }
+a { color: var(--sky); }
+html.light a { color: var(--blue-dark); }
+button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2rem; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+
+/* ---------- header ---------- */
+header.site {
+  position: sticky; top: 0; z-index: 40;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+}
+.site-in { display: flex; align-items: center; gap: 18px; height: 62px; }
+.brand-logo img { height: 30px; width: auto; }
+.logo-light-img { display: none; }
+html.light .logo-light-img { display: block; }
+html.light .logo-dark-img { display: none; }
+nav.main { display: flex; gap: 4px; margin-left: 10px; }
+nav.main a {
+  color: var(--muted); text-decoration: none; font-weight: 600; font-size: .95rem;
+  padding: 8px 12px; border-radius: 999px; min-height: 36px; display: inline-flex; align-items: center;
+}
+nav.main a:hover { color: var(--ink); background: var(--bg-soft); }
+.site-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.signin { font-weight: 700; text-decoration: none; padding: 8px 10px; min-height: 36px; display: inline-flex; align-items: center; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  font-family: "Poppins", sans-serif; font-weight: 600; text-decoration: none;
+  border-radius: 999px; border: 0; cursor: pointer; transition: transform .12s ease, box-shadow .12s ease, background .12s ease;
+}
+.btn:active { transform: translateY(1px); }
+.btn-primary { background: var(--blue); color: #fff; padding: 10px 20px; box-shadow: 0 6px 18px rgba(0, 86, 184, .35); }
+.btn-primary:hover { background: var(--blue-dark); }
+html.light a.btn-primary, html.light a.btn-hero { color: #fff; }
+.btn-hero { background: var(--blue); color: #fff; padding: 14px 28px; font-size: 1.05rem; box-shadow: 0 8px 22px rgba(0, 134, 232, .40); }
+.btn-hero:hover { background: var(--blue-dark); }
+.btn-ghost { background: transparent; color: #fff; border: 1.5px solid rgba(255,255,255,.55); padding: 13px 24px; font-size: 1.05rem; }
+.btn-ghost:hover { border-color: #fff; }
+.btn-sm { padding: 8px 16px; font-size: .92rem; }
+
+/* ---------- hero ---------- */
+.hero {
+  background:
+    radial-gradient(1100px 500px at 85% -10%, rgba(0,134,232,.38), transparent 60%),
+    linear-gradient(160deg, var(--navy) 0%, var(--navy-2) 55%, var(--navy-3) 130%);
+  color: #eef5fb;
+  overflow: hidden;
+}
+.hero-in { display: grid; grid-template-columns: 1.05fr .95fr; gap: 44px; align-items: center; padding: 56px 0 64px; }
+.hero h1 { font-size: clamp(2.1rem, 4.6vw, 3.4rem); line-height: 1.12; margin: 0 0 18px; font-weight: 800; letter-spacing: -.015em; color: #fff; }
+.hero h1 em { font-style: normal; color: var(--sky); }
+.hero p.lede { font-size: clamp(1.02rem, 1.6vw, 1.2rem); color: #c6daec; margin: 0 0 28px; max-width: 34rem; }
+.hero-ctas { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.hero-note { margin-top: 18px; font-size: .92rem; color: #9db9d4; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.hero-note b { color: #fff; font-weight: 700; }
+.trust-line { margin-top: 22px; display: flex; gap: 10px; align-items: flex-start; font-size: .95rem; color: #c6daec; max-width: 33rem; }
+.trust-line .tl-ic { width: 26px; height: 26px; border-radius: 9px; background: rgba(0,134,232,.22); color: var(--sky); display: grid; place-items: center; flex: none; margin-top: 1px; }
+.trust-line b { color: #fff; font-weight: 700; }
+
+/* phone demo */
+.phone-stage { position: relative; display: flex; justify-content: center; }
+.phone {
+  width: min(320px, 84vw); aspect-ratio: 320 / 620;
+  background: #04101d; border-radius: 44px; padding: 11px;
+  box-shadow: 0 34px 70px rgba(0,0,0,.45), 0 0 0 2px #1e4a6e;
+  position: relative; z-index: 2;
+}
+.phone-screen { background: #edf4fa; border-radius: 34px; height: 100%; overflow: hidden; display: flex; flex-direction: column; color: #12283d; position: relative; }
+.app-video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.phone-notch { position: absolute; top: 9px; left: 50%; transform: translateX(-50%); width: 92px; height: 22px; background: #04101d; border-radius: 999px; z-index: 5; }
+.phone-caption { text-align: center; margin-top: 16px; font-size: .9rem; color: #9db9d4; position: relative; z-index: 2; }
+.phone-caption b { color: #fff; }
+.float-chip {
+  position: absolute; z-index: 3; background: #fff; color: #12283d; border-radius: 14px;
+  box-shadow: 0 14px 34px rgba(0,0,0,.30); padding: 10px 14px; font-size: .82rem; font-weight: 700;
+  display: flex; gap: 9px; align-items: center; max-width: 240px;
+}
+.float-chip .fc-ic { width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center; flex: none; color: #fff; }
+.float-chip small { display: block; font-weight: 600; color: #75879a; font-size: .72rem; }
+.chip-msg { top: 168px; left: -10px; animation: bob 5s ease-in-out infinite; }
+.chip-pin { bottom: 88px; right: -4px; animation: bob 6s ease-in-out 1.2s infinite; }
+@keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+@media (prefers-reduced-motion: reduce) {
+  .chip-msg, .chip-pin { animation: none; }
+  html { scroll-behavior: auto; }
+}
+
+/* ---------- sections ---------- */
+section.block { padding: 64px 0; }
+section.block.soft { background: var(--bg-soft); }
+.sec-head { max-width: 640px; margin-bottom: 30px; }
+.sec-head h2 { font-size: clamp(1.55rem, 3vw, 2.15rem); margin: 0 0 10px; letter-spacing: -.01em; line-height: 1.2; }
+.sec-head p { color: var(--muted); margin: 0; font-size: 1.03rem; }
+
+/* hub browser — two-level toggle: location, then search category */
+.toggle-label { display: flex; align-items: center; gap: 8px; font-size: .74rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--sky); margin: 0 0 9px; }
+html.light .toggle-label { color: var(--blue-dark); }
+.toggle-label .step-dot { width: 20px; height: 20px; border-radius: 50%; background: var(--blue); color: #fff; display: grid; place-items: center; font-size: .72rem; letter-spacing: 0; flex: none; }
+.hub-tabs { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 22px; }
+.hub-tab {
+  font-family: "Poppins", sans-serif; font-weight: 600; font-size: 1rem;
+  border: 1.5px solid var(--line); background: var(--card); color: var(--muted);
+  border-radius: 999px; padding: 10px 20px; cursor: pointer; min-height: 44px;
+  display: inline-flex; align-items: center; gap: 8px;
+}
+.hub-tab .code { font-weight: 800; }
+.hub-tab[aria-selected="true"] { background: var(--navy); border-color: var(--navy); color: #fff; }
+.hub-tab[aria-selected="true"] .code { color: var(--sky); }
+.cat-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+.cat-tab {
+  font-family: "Poppins", sans-serif; font-weight: 600; font-size: .88rem;
+  border: 1.5px solid var(--line); background: transparent; color: var(--muted);
+  border-radius: 999px; padding: 7px 14px; cursor: pointer; min-height: 38px;
+  display: inline-flex; align-items: center; gap: 7px;
+}
+.cat-tab .cnt { font-size: .7rem; font-weight: 800; background: var(--bg-soft); color: var(--sky); border-radius: 99px; padding: 2px 7px; line-height: 1.3; }
+html.light .cat-tab .cnt { color: var(--blue-dark); }
+.cat-tab[aria-selected="true"] { background: var(--blue); border-color: var(--blue); color: #fff; }
+.cat-tab[aria-selected="true"] .cnt { background: rgba(255,255,255,.25); color: #fff; }
+.hub-meta { display: flex; flex-wrap: wrap; gap: 8px 22px; color: var(--muted); font-size: .95rem; margin-bottom: 6px; }
+.hub-meta b { color: var(--ink); }
+.result-line { color: var(--muted); font-size: .9rem; margin: 0 0 16px; }
+.result-line b { color: var(--ink); }
+/* smaller, compact cards */
+.cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+.cards.filtered { grid-template-columns: 1fr; max-width: 640px; }
+.place-card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: 0 6px 18px rgba(0, 0, 0, .30); display: flex; flex-direction: row; }
+html.light .place-card { box-shadow: 0 6px 18px rgba(10, 34, 57, .10); }
+.place-card .pc-img { position: relative; flex: 0 0 118px; }
+.place-card .pc-img img { width: 118px; height: 100%; min-height: 138px; object-fit: cover; }
+.pc-thumb-fallback {
+  width: 118px; height: 100%; min-height: 138px; background: linear-gradient(150deg, var(--navy-2), var(--navy));
+  color: var(--sky); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
+  font-family: "Poppins", sans-serif; font-weight: 800; font-size: .78rem; letter-spacing: .1em; text-align: center; padding: 8px;
+}
+.pc-cat {
+  position: absolute; top: 8px; left: 8px; background: rgba(10,34,57,.85); color: #fff;
+  font-size: .63rem; font-weight: 800; letter-spacing: .07em; text-transform: uppercase;
+  padding: 3px 8px; border-radius: 99px;
+}
+.pc-dist { position: absolute; bottom: 8px; left: 8px; background: #fff; color: #12283d; font-size: .7rem; font-weight: 800; padding: 3px 8px; border-radius: 99px; box-shadow: 0 4px 12px rgba(0,0,0,.2); white-space: nowrap; }
+.pc-body { padding: 12px 14px 13px; display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 0; }
+.pc-body h3 { margin: 0; font-size: .97rem; line-height: 1.3; }
+.pc-rate { display: flex; align-items: center; gap: 8px; font-size: .78rem; color: var(--muted); font-weight: 600; }
+.pc-rate .stars { font-size: .82rem; }
+.stars { color: var(--amber); font-size: .78rem; letter-spacing: 1px; }
+.stars .off { color: #d6e6f5; }
+.pc-review { margin: 2px 0 0; font-size: .86rem; line-height: 1.45; color: var(--ink); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.cards.filtered .pc-review { -webkit-line-clamp: unset; }
+.pc-review::before { content: "“"; color: var(--blue); font-weight: 800; }
+.pc-review::after { content: "”"; color: var(--blue); font-weight: 800; }
+.pc-by { margin-top: auto; padding-top: 3px; font-size: .74rem; color: var(--muted); font-weight: 700; display: flex; align-items: center; gap: 7px; }
+.pc-by .tick { color: var(--green); font-weight: 800; }
+.pc-empty { grid-column: 1 / -1; border: 1.5px dashed var(--line); border-radius: var(--radius); padding: 20px 22px; color: var(--muted); font-weight: 600; margin: 0; }
+.more-strip {
+  margin-top: 22px; border: 1.5px dashed var(--line); border-radius: var(--radius);
+  padding: 18px 22px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+  background: var(--card);
+}
+.more-strip p { margin: 0; font-weight: 600; color: var(--muted); }
+.more-strip p b { color: var(--ink); }
+
+/* steps */
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.step { padding: 6px 2px; }
+.step .num {
+  width: 44px; height: 44px; border-radius: 14px; background: var(--blue); color: #fff;
+  font-family: "Poppins", sans-serif; font-weight: 800; font-size: 1.15rem; display: grid; place-items: center; margin-bottom: 14px;
+}
+.step h3 { margin: 0 0 7px; font-size: 1.12rem; }
+.step p { margin: 0; color: var(--muted); font-size: .97rem; }
+
+/* features */
+.feats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.feat { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; }
+.feat .fic { width: 42px; height: 42px; border-radius: 12px; background: var(--bg-soft); color: var(--sky); display: grid; place-items: center; margin-bottom: 12px; }
+html.light .feat .fic { color: var(--blue-dark); }
+.feat h3 { margin: 0 0 6px; font-size: 1rem; }
+.feat p { margin: 0; color: var(--muted); font-size: .9rem; }
+
+/* final cta */
+.final { background: linear-gradient(150deg, var(--navy) 0%, var(--navy-2) 60%, var(--navy-3) 130%); color: #eef5fb; text-align: center; }
+.final h2 { color: #fff; font-size: clamp(1.7rem, 3.4vw, 2.5rem); margin: 0 0 12px; line-height: 1.2; }
+.final p { color: #c6daec; max-width: 560px; margin: 0 auto 28px; font-size: 1.05rem; }
+.store-row { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 22px; }
+.store-btn {
+  display: inline-flex; align-items: center; gap: 10px; background: #fff; color: #12283d; text-decoration: none;
+  border-radius: 12px; padding: 10px 18px; font-weight: 700; min-height: 48px;
+}
+.store-btn small { display: block; font-size: .68rem; font-weight: 600; color: #5d7186; line-height: 1.1; }
+.store-btn .sb-name { font-family: "Poppins", sans-serif; font-size: 1rem; line-height: 1.15; }
+
+footer.site { padding: 28px 0 90px; color: var(--muted); font-size: .9rem; }
+.foot-in { display: flex; flex-wrap: wrap; gap: 10px 26px; align-items: center; justify-content: space-between; }
+footer.site a { color: var(--muted); font-weight: 600; text-decoration: none; padding: 6px 2px; display: inline-block; }
+footer.site a:hover { color: var(--ink); }
+.foot-links { display: flex; gap: 20px; flex-wrap: wrap; }
+
+/* sticky mobile cta */
+.sticky-cta {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
+  background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(10px);
+  border-top: 1px solid var(--line);
+  padding: 10px 16px calc(10px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+  display: none; gap: 10px; align-items: center;
+  transform: translateY(110%); transition: transform .3s ease;
+}
+.sticky-cta.show { transform: none; }
+.sticky-cta .btn { flex: 1; padding: 13px 18px; font-size: 1rem; }
+.sticky-cta .sc-signin { flex: none; font-weight: 800; text-decoration: none; padding: 10px 8px; }
+
+@media (max-width: 900px) {
+  .hero-in { grid-template-columns: 1fr; padding: 40px 0 52px; gap: 40px; }
+  .cards { grid-template-columns: 1fr; }
+  .steps { grid-template-columns: 1fr; }
+  .feats { grid-template-columns: 1fr 1fr; }
+  nav.main { display: none; }
+  .chip-msg { left: 0; }
+  .chip-pin { right: 0; }
+  .sticky-cta { display: flex; }
+  footer.site { padding-bottom: 110px; }
+}
+@media (max-width: 560px) {
+  .site-in { gap: 10px; }
+  .brand-logo img { height: 24px; }
+  .site-actions { gap: 4px; }
+  .site-actions .btn { white-space: nowrap; padding: 8px 13px; font-size: .85rem; }
+  .signin { font-size: .92rem; padding: 8px 4px; }
+}
+@media (max-width: 460px) {
+  .feats { grid-template-columns: 1fr; }
+  .float-chip { display: none; }
+  .place-card .pc-img { flex-basis: 92px; }
+  .place-card .pc-img img, .pc-thumb-fallback { width: 92px; min-height: 120px; }
+  .cards.filtered { max-width: none; }
+}
 </style>"""
 
 
@@ -4531,10 +4790,13 @@ html.light .ld-reviews h2{color:#0284c7}
 _LANDING_BEACON_JS = """<script>
 (function(){
   var t0 = Date.now(), cta = null, sent = false;
-  var reg = document.querySelector(".ld-cta-primary");
-  var sign = document.querySelector(".ld-cta-secondary");
-  if (reg) reg.addEventListener("click", function(){ cta = "register"; });
-  if (sign) sign.addEventListener("click", function(){ cta = "signin"; });
+  function bind(sel, val){
+    var els = document.querySelectorAll(sel);
+    for (var i = 0; i < els.length; i++)
+      els[i].addEventListener("click", function(){ cta = val; });
+  }
+  bind(".ld-cta-primary", "register");
+  bind(".ld-cta-secondary", "signin");
   function send(){
     if (sent) return; sent = true;
     try {
@@ -4550,36 +4812,459 @@ _LANDING_BEACON_JS = """<script>
 </script>"""
 
 
+# Hub browser on the landing page (redesign approved by Bobby 2026-12-24):
+# visitors toggle a location (DTW / ORD / ATL), then a search category
+# (Hotels / Eats / Attractions / FBOs), and browse compact cards built
+# from REAL member reviews near that hub — place name, crew stars, a
+# trimmed quote and a role-only attribution ("Reviewed by a member
+# pilot"), never a member's name. Reviews hidden by 3+ member reports
+# are excluded, as everywhere else. A hub/category with no reviewed
+# places simply shows fewer (or no) cards; nothing is invented.
+_LANDING_HUBS = [
+    {"key": "dtw", "code": "DTW", "codes": {"DTW", "KDTW"},
+     "lat": 42.2162, "lon": -83.3554,
+     "name": "Detroit Metro (DTW)",
+     "meta": ("<b>Detroit Metro Wayne County</b><span>Romulus, Michigan</span>"
+              "<span><b>Readable here</b> \u2014 no account needed</span>")},
+    {"key": "ord", "code": "ORD", "codes": {"ORD", "KORD"},
+     "lat": 41.9742, "lon": -87.9073,
+     "name": "Chicago O'Hare (ORD)",
+     "meta": ("<b>Chicago O'Hare International</b><span>Chicago, Illinois</span>"
+              "<span><b>Readable here</b> \u2014 no account needed</span>")},
+    {"key": "atl", "code": "ATL", "codes": {"ATL", "KATL"},
+     "lat": 33.6407, "lon": -84.4277,
+     "name": "Hartsfield\u2013Jackson Atlanta (ATL)",
+     "meta": ("<b>Hartsfield\u2013Jackson Atlanta International</b>"
+              "<span>Atlanta, Georgia</span>"
+              "<span><b>Readable here</b> \u2014 no account needed</span>")},
+]
+
+
+def _landing_member_label(position):
+    """Role-only attribution for a landing card, from the reviewer's
+    position — never their name."""
+    p = (position or "").strip().lower()
+    if p in ("pilot", "captain", "first_officer", "sic"):
+        return "Reviewed by a member pilot"
+    if p == "flight_attendant":
+        return "Reviewed by a member flight attendant"
+    if p == "airmed_crew":
+        return "Reviewed by an airmed crew member"
+    return "Reviewed by a crew member"
+
+
+def _landing_miles(lat1, lon1, lat2, lon2):
+    """Great-circle distance in miles between two lat/lon points."""
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = (math.sin(dp / 2) ** 2
+         + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2)
+    return 3958.8 * 2 * math.asin(math.sqrt(a))
+
+
+def _landing_hub_data():
+    """The hub browser's data, keyed by hub: up to 2 reviewed places per
+    category from real member reviews filed under the hub's airport
+    codes or within 25 miles of it (best first: rating, then longest
+    note, then newest). All text is HTML-escaped here — the page script
+    injects it as markup."""
+    db = get_db()
+    hidden = {row["review_id"] for row in db.execute(
+        "SELECT review_id, COUNT(*) AS c FROM reports "
+        "GROUP BY review_id HAVING COUNT(*) >= 3").fetchall()}
+    rows = db.execute(
+        """SELECT r.*, u.position AS reviewer_position FROM reviews r
+           JOIN users u ON u.id = r.user_id
+           WHERE TRIM(COALESCE(r.notes, '')) <> ''""").fetchall()
+    hubs = {}
+    for hub in _LANDING_HUBS:
+        cands = []
+        for r in rows:
+            if r["id"] in hidden:
+                continue
+            code = (r["airport_code"] or "").strip().upper()
+            dist = None
+            if r["lat"] is not None and r["lon"] is not None:
+                try:
+                    dist = _landing_miles(hub["lat"], hub["lon"],
+                                          float(r["lat"]), float(r["lon"]))
+                except (TypeError, ValueError):
+                    dist = None
+            if code not in hub["codes"] and not (dist is not None and dist <= 25):
+                continue
+            cands.append((r, dist))
+        cands.sort(key=lambda t: (-(t[0]["rating"] or 0),
+                                  -len(t[0]["notes"] or ""), -t[0]["id"]))
+        by_kind, seen = {}, set()
+        for r, dist in cands:
+            kind = r["kind"]
+            key = (kind, " ".join((r["place_name"] or "").lower().split()))
+            if key in seen or len(by_kind.get(kind, [])) >= 2:
+                continue
+            seen.add(key)
+            card = {
+                "cat": _LANDING_KIND_LABELS.get(kind, kind.title()),
+                "name": esc(r["place_name"]),
+                "stars": int(r["rating"] or 0),
+                "quote": esc(_landing_trim(r["notes"], 240)),
+                "by": _landing_member_label(r["reviewer_position"]),
+            }
+            if dist is not None:
+                card["dist"] = "On airport" if dist < 0.1 else f"{dist:.1f} mi"
+            by_kind.setdefault(kind, []).append(card)
+        places = []
+        for kind in ("hotel", "restaurant", "attraction", "fbo"):
+            places.extend(by_kind.get(kind, []))
+        hubs[hub["key"]] = {
+            "name": hub["name"],
+            "meta": hub["meta"],
+            "more": (f"<b>Near {hub['code']}:</b> more crew-reviewed hotels, "
+                     "restaurants and FBOs are inside \u2014 with an account."),
+            "places": places,
+        }
+    return hubs
+
+
+_LANDING_JS = """<script>
+/* ---------- Hub browser (data: real member reviews, server-rendered) ---------- */
+var HUBS = /*__HUBS__*/;
+
+function starRow(n) {
+  var s = "";
+  for (var i = 1; i <= 5; i++) s += i <= n ? "★" : '<span class="off">★</span>';
+  return s;
+}
+
+var hubCards = document.getElementById("hubCards");
+var hubMeta = document.getElementById("hubMeta");
+var moreText = document.getElementById("moreText");
+var resultLine = document.getElementById("resultLine");
+
+/* two-level toggle state: location first, then search category */
+var CAT_KEYS = { "Hotel": "hotel", "Restaurant": "eats", "Attraction": "attraction", "FBO": "fbo" };
+var CAT_LABELS = { all: "All", hotel: "Hotels", eats: "Eats", attraction: "Attractions", fbo: "FBOs" };
+var currentHub = "dtw";
+var currentCat = "all";
+
+function placeThumb(p) {
+  var dist = p.dist ? '<span class="pc-dist">' + p.dist + '</span>' : '';
+  if (p.img) {
+    return '<div class="pc-img"><img src="' + p.img + '" alt="' + (p.alt || '') + '" loading="lazy" />' +
+      '<span class="pc-cat">' + p.cat + '</span>' + dist + '</div>';
+  }
+  return '<div class="pc-img"><div class="pc-thumb-fallback" aria-hidden="true">' +
+    '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>' + p.cat.toUpperCase() + '</div>' +
+    '<span class="pc-cat">' + p.cat + '</span>' + dist + '</div>';
+}
+
+function renderHub() {
+  var hub = HUBS[currentHub];
+  hubMeta.innerHTML = hub.meta;
+  moreText.innerHTML = hub.more;
+
+  /* per-category counts for the search toggle */
+  var counts = { all: hub.places.length, hotel: 0, eats: 0, attraction: 0, fbo: 0 };
+  hub.places.forEach(function (p) { counts[CAT_KEYS[p.cat]]++; });
+  document.querySelectorAll(".cat-tab .cnt").forEach(function (el) {
+    el.textContent = counts[el.getAttribute("data-cnt")];
+  });
+
+  var places = hub.places.filter(function (p) {
+    return currentCat === "all" || CAT_KEYS[p.cat] === currentCat;
+  });
+  resultLine.innerHTML = currentCat === "all"
+    ? "<b>" + places.length + " crew picks</b> near " + hub.name + " — hotels, eats, attractions and FBOs."
+    : "<b>" + CAT_LABELS[currentCat] + "</b> near " + hub.name + " — " + places.length + (places.length === 1 ? " crew pick" : " crew picks") + " shown, more inside.";
+  hubCards.classList.toggle("filtered", currentCat !== "all");
+  if (!places.length) {
+    hubCards.innerHTML = '<p class="pc-empty">No member reviews here yet — the full list for ' + hub.name + ' is inside the app.</p>';
+    return;
+  }
+  hubCards.innerHTML = places.map(function (p) {
+    return '<article class="place-card">' + placeThumb(p) +
+      '<div class="pc-body"><h3>' + p.name + '</h3>' +
+      '<div class="pc-rate"><span class="stars">' + starRow(p.stars) + '</span><span>Crew reviewed</span></div>' +
+      '<p class="pc-review">' + p.quote + '</p>' +
+      '<div class="pc-by"><span class="tick">✓</span>' + p.by + '</div></div></article>';
+  }).join("");
+}
+
+var hubTabs = document.querySelectorAll(".hub-tab");
+hubTabs.forEach(function (tab) {
+  tab.addEventListener("click", function () {
+    hubTabs.forEach(function (t) { t.setAttribute("aria-selected", "false"); });
+    tab.setAttribute("aria-selected", "true");
+    currentHub = tab.getAttribute("data-hub");
+    renderHub();
+  });
+});
+
+var catTabs = document.querySelectorAll(".cat-tab");
+catTabs.forEach(function (tab) {
+  tab.addEventListener("click", function () {
+    catTabs.forEach(function (t) { t.setAttribute("aria-selected", "false"); });
+    tab.setAttribute("aria-selected", "true");
+    currentCat = tab.getAttribute("data-cat");
+    renderHub();
+  });
+});
+renderHub();
+
+/* ---------- Hero app video ---------- */
+var vid = document.querySelector(".app-video");
+var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+if (vid && reduceMotion) { vid.removeAttribute("autoplay"); vid.pause(); }
+if (vid && "IntersectionObserver" in window) {
+  new IntersectionObserver(function (entries) {
+    if (reduceMotion) return;
+    if (entries[0].isIntersecting) { vid.play(); } else { vid.pause(); }
+  }, { threshold: 0.2 }).observe(vid);
+}
+
+/* ---------- Sticky mobile CTA ---------- */
+var sticky = document.getElementById("stickyCta");
+var hero = document.querySelector(".hero");
+if (sticky && hero && "IntersectionObserver" in window) {
+  var heroSeen = true;
+  new IntersectionObserver(function (entries) {
+    heroSeen = entries[0].isIntersecting;
+    sticky.classList.toggle("show", !heroSeen);
+  }, { threshold: 0.12 }).observe(hero);
+}
+</script>"""
+
+
 def landing_page():
-    """The public front door for logged-out visitors (see the section
-    comment above). Rendered through page() with no user, so it carries
-    the app's own shell, themes and footer; the <title> and the meta
-    description are then set for the public page."""
-    cards = _landing_review_card("hotel") + _landing_review_card("restaurant")
-    reviews = (f'<div class="ld-reviews"><h2>FROM MEMBER REVIEWS</h2>{cards}</div>'
-               if cards else "")
-    body = f"""{_LANDING_CSS}
-<div class="ld-hero"><img class="ld-logo logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="ld-logo logo-light-img" src="/static/logo-words-light.webp?v=4" alt="BtwnFlghts">
-<p class="ld-tagline">&ldquo;Life Happens Between Flights.&rdquo;</p></div>
-<h1 class="ld-head">The layover app for pilots &amp; crew</h1>
-<p class="ld-pitch">See where your friends are, find crew-reviewed hotels and food near your layover, and message your crew \u2014 all in one place.</p>
-<div class="ld-ctas"><a class="ld-cta ld-cta-primary" href="{url_for("register")}">Create free account</a><a class="ld-cta ld-cta-secondary" href="{url_for("login")}">Sign in</a></div>
-<p class="ld-free">Free \u00b7 Made for Part 135 &amp; 121 crews</p>
-<div class="ld-tiles">
-<div class="ld-tile"><span class="e">\U0001F4CD</span><h3>See where your friends are</h3><p>Check in and find crew in the same area, right on the map.</p></div>
-<div class="ld-tile"><span class="e">\u2B50</span><h3>Crew-reviewed spots</h3><p>Hotels, food and FBOs reviewed by pilots who've been there.</p></div>
-<div class="ld-tile"><span class="e">\U0001F4AC</span><h3>Message your crew</h3><p>No phone numbers needed \u2014 message right in the app.</p></div>
-<div class="ld-tile"><span class="e">\U0001F354</span><h3>Layover picks nearby</h3><p>The good places near your airport, not the tourist traps.</p></div>
+    """The public front door for logged-out visitors: the redesign
+    approved by Bobby 2026-12-24 (real-app video hero, trust line, and
+    a hub browser of real member reviews), as a standalone document in
+    the login page's style — page()'s shell is only 760px wide, too
+    narrow for this layout. Members never see it: a signed-in visit
+    to / goes straight to Home. Carries the same head furniture as
+    page() (OG tags, PWA links, fonts, the saved-theme script), the
+    time-on-page beacon and the landing-view pixel, plus the canonical
+    link and JSON-LD added for SEO on 2026-12-23."""
+    hubs_json = json.dumps(_landing_hub_data()).replace("</", "<\\/")
+    js = _LANDING_JS.replace("/*__HUBS__*/", hubs_json)
+    register_url = url_for("register")
+    login_url = url_for("login")
+    html = f"""<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+{OG_HEAD}
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#04182e">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&family=Poppins:wght@500;600;700;800&display=swap" rel="stylesheet">
+<title>BtwnFlghts \u2014 The layover app for pilots &amp; crew</title>
+{_LANDING_CSS}
+<script>try{{var t=localStorage.getItem('pcc_theme');if(t==='light')document.documentElement.classList.add('light');}}catch(e){{}}</script>{TZ_JS}
+</head>
+<body>
+<header class="site">
+  <div class="wrap site-in">
+    <a class="brand-logo" href="/"><img class="logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="logo-light-img" src="/static/logo-words-light.webp?v=4" alt="BtwnFlghts"></a>
+    <nav class="main" aria-label="Page">
+      <a href="#look">Look around</a>
+      <a href="#how">How it works</a>
+      <a href="#features">What's inside</a>
+    </nav>
+    <div class="site-actions">
+      <a class="signin ld-cta-secondary" href="{login_url}">Sign in</a>
+      <a class="btn btn-primary btn-sm ld-cta-primary" href="{register_url}">Create account</a>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+  <!-- ================= HERO ================= -->
+  <div class="hero">
+    <div class="wrap hero-in">
+      <div>
+        <h1>See where your <em>crew friends</em> are on your layover.</h1>
+        <p class="lede">Check in at your layover city and BtwnFlghts shows you which friends are in town \u2014 plus the hotels, restaurants and spots crews actually recommend there. No more spending a layover alone in a hotel room.</p>
+        <div class="hero-ctas">
+          <a class="btn btn-hero ld-cta-primary" href="{register_url}">Create account</a>
+          <a class="btn btn-ghost" href="#look">Look around first</a>
+        </div>
+        <p class="trust-line">
+          <span class="tl-ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg></span>
+          <span><b>For aviation professionals.</b> Share your availability only when you choose.</span>
+        </p>
+        <div class="hero-note">
+          <span>For pilots &amp; crew</span>
+          <span>Now on iPhone</span>
+          <span>Life happens between flights.</span>
+        </div>
+      </div>
+
+      <div>
+        <div class="phone-stage">
+          <div class="float-chip chip-msg" aria-hidden="true">
+            <span class="fc-ic" style="background:#0086e8">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+            </span>
+            <span>New message<small>Jake \u2014 \u201cDinner tonight?\u201d</small></span>
+          </div>
+          <div class="float-chip chip-pin" aria-hidden="true">
+            <span class="fc-ic" style="background:#1d9e63">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></svg>
+            </span>
+            <span>Crew in town<small>Opt-in availability \u00b7 A crew friend just checked in at DTW</small></span>
+          </div>
+
+          <div class="phone">
+            <div class="phone-notch"></div>
+            <div class="phone-screen">
+              <video class="app-video" autoplay muted loop playsinline preload="auto" poster="/static/app-poster.jpg" aria-label="Screen recording of the real BtwnFlghts app: a member checks in at Chicago O'Hare and sees friends on the map">
+                <source src="/static/app-loop.mp4" type="video/mp4" />
+              </video>
+            </div>
+          </div>
+        </div>
+        <p class="phone-caption">The real app, recorded live: <b>check in at ORD \u2192 see where your friends are.</b></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= BROWSE ================= -->
+  <section class="block" id="look">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>Look around before you sign up</h2>
+        <p>Toggle through the locations, then toggle through the search \u2014 hotels, eats, attractions and FBOs that pilots and crew review at each hub. Readable by anyone, no account needed. The full lists open up with an account.</p>
+      </div>
+
+      <p class="toggle-label"><span class="step-dot">1</span> Pick a location</p>
+      <div class="hub-tabs" role="tablist" aria-label="Choose a hub airport">
+        <button type="button" class="hub-tab" role="tab" data-hub="dtw" aria-selected="true"><span class="code">DTW</span> Detroit</button>
+        <button type="button" class="hub-tab" role="tab" data-hub="ord" aria-selected="false"><span class="code">ORD</span> Chicago</button>
+        <button type="button" class="hub-tab" role="tab" data-hub="atl" aria-selected="false"><span class="code">ATL</span> Atlanta</button>
+      </div>
+
+      <p class="toggle-label"><span class="step-dot">2</span> Then flip through the search</p>
+      <div class="cat-tabs" role="tablist" aria-label="Choose a search category">
+        <button type="button" class="cat-tab" role="tab" data-cat="all" aria-selected="true">All<span class="cnt" data-cnt="all"></span></button>
+        <button type="button" class="cat-tab" role="tab" data-cat="hotel" aria-selected="false">Hotels<span class="cnt" data-cnt="hotel"></span></button>
+        <button type="button" class="cat-tab" role="tab" data-cat="eats" aria-selected="false">Eats<span class="cnt" data-cnt="eats"></span></button>
+        <button type="button" class="cat-tab" role="tab" data-cat="attraction" aria-selected="false">Attractions<span class="cnt" data-cnt="attraction"></span></button>
+        <button type="button" class="cat-tab" role="tab" data-cat="fbo" aria-selected="false">FBOs<span class="cnt" data-cnt="fbo"></span></button>
+      </div>
+
+      <div class="hub-meta" id="hubMeta"></div>
+      <p class="result-line" id="resultLine"></p>
+      <div class="cards" id="hubCards"></div>
+
+      <div class="more-strip">
+        <p id="moreText"></p>
+        <a class="btn btn-primary ld-cta-primary" href="{register_url}">Create account</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= HOW ================= -->
+  <section class="block soft" id="how">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>How it works</h2>
+        <p>Built around the way crews actually lay over.</p>
+      </div>
+      <div class="steps">
+        <div class="step">
+          <div class="num">1</div>
+          <h3>Check in where you land</h3>
+          <p>Drop a check-in at your layover airport and city. It takes ten seconds, and it's how friends know you're in town.</p>
+        </div>
+        <div class="step">
+          <div class="num">2</div>
+          <h3>Crew in town \u00b7 Opt-in availability</h3>
+          <p>Friends appear only when they've chosen to check in \u2014 within 25 miles, nearest-first \u2014 and you get a nudge when a friend checks in near you. No check-in, no sharing.</p>
+        </div>
+        <div class="step">
+          <div class="num">3</div>
+          <h3>Go somewhere good</h3>
+          <p>Every hotel, restaurant and attraction is reviewed by crew who've actually stayed there \u2014 then message the group and go together.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= FEATURES ================= -->
+  <section class="block" id="features" style="padding-top:20px">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>What's inside</h2>
+      </div>
+      <div class="feats">
+        <div class="feat">
+          <div class="fic"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></svg></div>
+          <h3>Friends on the map</h3>
+          <p>See where your crew friends are checked in, right now, on one map.</p>
+        </div>
+        <div class="feat">
+          <div class="fic"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></div>
+          <h3>Crew-reviewed places</h3>
+          <p>Hotels, restaurants, attractions and FBOs \u2014 rated by pilots and crew, not tourists.</p>
+        </div>
+        <div class="feat">
+          <div class="fic"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></div>
+          <h3>Messages &amp; voice notes</h3>
+          <p>Message friends one-to-one or in crew group chats \u2014 text or voice, whichever's faster on the go.</p>
+        </div>
+        <div class="feat">
+          <div class="fic"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
+          <h3>Crew group chats</h3>
+          <p>Spin up a group for the crew on your trip \u2014 dinner plans, van times and gate changes, all in one thread.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= FINAL CTA ================= -->
+  <section class="block final">
+    <div class="wrap">
+      <h2>Your next layover doesn't have to be a solo one.</h2>
+      <p>Join and see who's in town on your next trip. It takes a minute \u2014 check in once and your crew finds you.</p>
+      <a class="btn btn-hero ld-cta-primary" href="{register_url}">Create account</a>
+      <div class="store-row">
+        <a class="store-btn" href="https://apps.apple.com/us/app/btwnflghts/id6845087526">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M17.05 12.54c-.03-2.89 2.36-4.27 2.47-4.34-1.35-1.97-3.44-2.24-4.18-2.27-1.78-.18-3.47 1.05-4.37 1.05-.9 0-2.29-1.02-3.77-1-1.94.03-3.72 1.13-4.72 2.86-2.01 3.49-.51 8.66 1.45 11.5.96 1.39 2.1 2.94 3.6 2.88 1.45-.06 2-.93 3.74-.93s2.24.93 3.77.9c1.56-.02 2.55-1.41 3.5-2.8 1.1-1.61 1.55-3.17 1.58-3.25-.04-.02-3.03-1.16-3.07-4.6zM14.16 4.06c.8-.97 1.34-2.31 1.19-3.65-1.15.05-2.55.77-3.38 1.74-.74.86-1.39 2.23-1.22 3.55 1.29.1 2.6-.65 3.41-1.64z"/></svg>
+          <span><small>Download on the</small><span class="sb-name">App Store</span></span>
+        </a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site">
+  <div class="wrap foot-in">
+    <span><strong style="color:var(--ink)">BtwnFlghts</strong> \u00b7 Life Happens Between Flights.</span>
+    <span>\u00a9 2026 BtwnFlghts \u00b7 Version 1.6</span>
+    <div class="foot-links">
+      <a href="/how-it-works">How BtwnFlghts works</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+    </div>
+  </div>
+</footer>
+
+<div class="sticky-cta" id="stickyCta">
+  <a class="btn btn-primary ld-cta-primary" href="{register_url}">Create account</a>
+  <a class="sc-signin ld-cta-secondary" href="{login_url}">Sign in</a>
 </div>
-{reviews}
-<a class="ld-appstore" href="https://apps.apple.com/us/app/btwnflghts/id6845087526"><span><span class="small">Download on the</span><span class="big">App Store</span></span></a>
-<img src="/landing-view.gif" alt="" width="1" height="1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">""" + _LANDING_BEACON_JS
-    html = page("Welcome", None, body)
-    html = html.replace("<title>Welcome - BtwnFlghts</title>",
-                        "<title>BtwnFlghts \u2014 The layover app for pilots &amp; crew</title>")
+
+<img src="/landing-view.gif" alt="" width="1" height="1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">
+{_LANDING_BEACON_JS}
+{js}
+</body></html>"""
     html = html.replace(
         "Crew-rated hotels, restaurants, attractions and FBOs near the airport, reviewed by pilots \u2014 plus see which friends are in the area. Free, for pilots and crew.",
-        "See where your friends are, find crew-reviewed hotels and food near your layover, and message your crew \u2014 all in one place. Free, for pilots and crew.")
+        "See where your friends are, find crew-reviewed hotels and food near your layover, and message your crew \u2014 all in one place. Made for pilots and crew.")
     html = html.replace(
         "</head>",
         '<link rel="canonical" href="https://btwnflghts.com/">'
