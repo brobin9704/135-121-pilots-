@@ -2513,20 +2513,6 @@ html.light .loc-card .rev-row{background:rgba(255,255,255,.16);border-color:rgba
 html.light .rev-chev{color:#f5c542}
 html.light .loc-card .rev-row.done{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.18);color:#dbeafe}
 html.light .rev-done{color:#8fe388}
-/* Primary tab bar (phones). The top pill nav (.topnav, in the
-   topbar) hides at <=1020px and the bottom tab bar takes over. */
-.tabbar{display:none}
-@media(max-width:1020px){
-  .topnav{display:none}
-  .tabbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;background:rgba(4,24,46,.97);border-top:1px solid rgba(140,200,255,.22);padding:6px 6px calc(6px + env(safe-area-inset-bottom));justify-content:space-around}
-  .wrap{padding-bottom:86px}
-}
-.tabbar a{display:flex;flex-direction:column;align-items:center;gap:1px;font-size:11px;font-weight:700;color:#a9cdec;text-decoration:none;padding:6px 12px;border-radius:12px;position:relative;min-width:56px;box-sizing:border-box}
-.tabbar a .ti{font-size:20px;line-height:1.15}
-.tabbar a.on{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff}
-html.light .tabbar{background:rgba(255,255,255,.97);border-top-color:#e2e8f0}
-html.light .tabbar a{color:#64748b}
-html.light .tabbar a.on{color:#fff}
 """
 
 # Auto-fills the city when an airport code is typed on the Check-In form.
@@ -3146,23 +3132,6 @@ def _topnav_html(user, title):
     return f'<nav class="topnav">{links}</nav>'
 
 
-def _tabbar_html(user, title):
-    """The mobile bottom tab bar: the same primary tabs as the pill
-    nav, with shortened labels (Food)."""
-    active = _nav_active_key(title)
-    unread = _nav_unread(user)
-    badge = f'<span class="menu-badge">{unread}</span>' if unread else ""
-    items = [("home", "🏠", "Home", url_for("index"), ""),
-             ("hotels", "🛏", "Hotels", url_for("hotels"), ""),
-             ("restaurants", "🍽", "Food", url_for("restaurants"), ""),
-             ("messages", "💬", "Messages", url_for("messages"), badge)]
-    links = "".join(
-        f'<a class="{"on" if key == active else ""}" href="{href}">'
-        f'<span class="ti">{icon}</span>{label}{bdg}</a>'
-        for key, icon, label, href, bdg in items)
-    return f'<nav class="tabbar">{links}</nav>'
-
-
 def page(title, user, body, flash=None, error=None, chat=False):
     msg = f'<div class="flash">{flash}</div>' if flash else ""
     err = f'<div class="error">{error}</div>' if error else ""
@@ -3192,8 +3161,7 @@ def page(title, user, body, flash=None, error=None, chat=False):
                  f'{RESULT_SEARCH_JS}'
                  f'{THEME_JS}'
                  f'{MAP_TOGGLE_JS}'
-                 f'{AVATAR_JS}'
-                 f'{"" if chat else _tabbar_html(user, title)}')
+                 f'{AVATAR_JS}')
     pwa_head = ('<link rel="manifest" href="/manifest.json">'
                 '<link rel="apple-touch-icon" href="/apple-touch-icon.png">'
                 '<meta name="theme-color" content="#04182e">'
