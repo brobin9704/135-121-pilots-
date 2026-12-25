@@ -779,24 +779,6 @@ def init_db():
             cur.execute("ALTER TABLE reviews ADD CONSTRAINT reviews_kind_check CHECK (kind IN ('hotel','restaurant','fbo','attraction'))")
             cur.execute("UPDATE checkins SET hotel_place = place_name WHERE kind='hotel' AND place_name IS NOT NULL AND hotel_place IS NULL")
             cur.execute("UPDATE checkins SET restaurant_place = place_name WHERE kind='restaurant' AND place_name IS NOT NULL AND restaurant_place IS NULL")
-            # Crew Lounge launch seed (one-time, guarded by a settings flag
-            # so later /admin/premium flips survive restarts): the Lounge
-            # Premium option starts ON for Bobby (user 1) only.
-            cur.execute("UPDATE users SET premium_crew_lounge = 1 WHERE id = 1 "
-                        "AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'crew_lounge_launch_seed')")
-            cur.execute("INSERT INTO settings (key, value) SELECT 'crew_lounge_launch_seed', 'done' "
-                        "WHERE NOT EXISTS (SELECT 1 FROM settings WHERE key = 'crew_lounge_launch_seed') "
-                        "AND EXISTS (SELECT 1 FROM users WHERE id = 1)")
-            # Starter Lounge poll (one-time: only when no poll exists yet).
-            cur.execute("INSERT INTO lounge_polls (question, active) "
-                        "SELECT 'What do you want more of in the Crew Lounge?', 1 "
-                        "WHERE NOT EXISTS (SELECT 1 FROM lounge_polls)")
-            for _lbl, _srt in (("Layover food finds", 0), ("Hotel tips & hacks", 1),
-                               ("Meetups in town", 2), ("Schedule & bidding talk", 3)):
-                cur.execute("INSERT INTO lounge_poll_options (poll_id, label, sort) "
-                            "SELECT (SELECT MIN(id) FROM lounge_polls), %s, %s "
-                            "WHERE NOT EXISTS (SELECT 1 FROM lounge_poll_options WHERE label = %s)",
-                            (_lbl, _srt, _lbl))
             conn.commit()
         finally:
             conn.close()
@@ -886,23 +868,6 @@ def init_db():
         _le_cols = [r[1] for r in db.execute("PRAGMA table_info(login_events)").fetchall()]
         if "ip" in _le_cols:
             db.execute("ALTER TABLE login_events DROP COLUMN ip")
-        # Crew Lounge launch seed (one-time, settings-flag guarded, same as
-        # the Postgres branch): Premium option ON for Bobby (user 1) only,
-        # plus the starter Lounge poll when no poll exists yet.
-        db.execute("UPDATE users SET premium_crew_lounge = 1 WHERE id = 1 "
-                   "AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'crew_lounge_launch_seed')")
-        db.execute("INSERT INTO settings (key, value) SELECT 'crew_lounge_launch_seed', 'done' "
-                   "WHERE NOT EXISTS (SELECT 1 FROM settings WHERE key = 'crew_lounge_launch_seed') "
-                   "AND EXISTS (SELECT 1 FROM users WHERE id = 1)")
-        db.execute("INSERT INTO lounge_polls (question, active) "
-                   "SELECT 'What do you want more of in the Crew Lounge?', 1 "
-                   "WHERE NOT EXISTS (SELECT 1 FROM lounge_polls)")
-        for _lbl, _srt in (("Layover food finds", 0), ("Hotel tips & hacks", 1),
-                           ("Meetups in town", 2), ("Schedule & bidding talk", 3)):
-            db.execute("INSERT INTO lounge_poll_options (poll_id, label, sort) "
-                       "SELECT (SELECT MIN(id) FROM lounge_polls), ?, ? "
-                       "WHERE NOT EXISTS (SELECT 1 FROM lounge_poll_options WHERE label = ?)",
-                       (_lbl, _srt, _lbl))
         db.commit()
         db.close()
 
@@ -959,9 +924,6 @@ PREMIUM_OPTIONS = [
     {"key": "friend_alert_push", "label": "Friend arrival push",
      "subtext": "Friend check-in alerts as a push \u2014 email only if no push route",
      "column": "premium_friend_alert_push"},
-    {"key": "crew_lounge", "label": "Crew Lounge",
-     "subtext": "Enter the Crew Lounge \u2014 crew posts, meetups & polls",
-     "column": "premium_crew_lounge"},
 ]
 PREMIUM_OPTION_KEYS = {o["key"]: o for o in PREMIUM_OPTIONS}
 
@@ -980,13 +942,6 @@ def _can_create_groups(user):
     can read and post."""
     return _premium_on(user, PREMIUM_OPTION_KEYS["group_create"])
 
-
-def _can_enter_lounge(user):
-    """The Premium 'Crew Lounge' option gates ENTERING the Lounge at all
-    (Bobby's call, 2026-12-24): members without it get the Premium
-    notice page and no Lounge content; members with it get the full
-    Lounge. Checked server-side on every Lounge route."""
-    return _premium_on(user, PREMIUM_OPTION_KEYS["crew_lounge"])
 
 
 def _terms_accepted(user):
@@ -2558,9 +2513,8 @@ html.light .loc-card .rev-row{background:rgba(255,255,255,.16);border-color:rgba
 html.light .rev-chev{color:#f5c542}
 html.light .loc-card .rev-row.done{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.18);color:#dbeafe}
 html.light .rev-done{color:#8fe388}
-/* Primary tab bar (phones) + Crew Lounge (2026-12-24). The top pill nav
-   (.topnav, in the topbar) hides at <=1020px and the bottom tab bar
-   takes over, matching the approved Crew Lounge rendition. */
+/* Primary tab bar (phones). The top pill nav (.topnav, in the
+   topbar) hides at <=1020px and the bottom tab bar takes over. */
 .tabbar{display:none}
 @media(max-width:1020px){
   .topnav{display:none}
@@ -2573,48 +2527,6 @@ html.light .rev-done{color:#8fe388}
 html.light .tabbar{background:rgba(255,255,255,.97);border-top-color:#e2e8f0}
 html.light .tabbar a{color:#64748b}
 html.light .tabbar a.on{color:#fff}
-.lounge-head{margin:6px 0 14px}
-.lounge-head h1{font-family:'Poppins','Manrope',sans-serif;font-size:30px;margin:0 0 4px}
-.lounge-sub{color:#a9cdec;margin:0 0 10px}
-html.light .lounge-sub{color:#475569}
-.lounge-chips{display:flex;gap:8px;flex-wrap:wrap}
-.lounge-chip{background:rgba(79,195,255,.10);border:1px solid rgba(140,200,255,.22);border-radius:999px;padding:5px 12px;font-size:12.5px;font-weight:700;color:#f2f8ff}
-html.light .lounge-chip{background:#f1f5f9;border-color:#e2e8f0;color:#0c2531}
-.lounge-grid{display:grid;grid-template-columns:300px minmax(0,1fr) 320px;gap:14px;align-items:start}
-.lounge-rail-l,.lounge-rail-r,.lounge-feedcol{min-width:0}
-@media(max-width:1120px){.lounge-grid{grid-template-columns:280px minmax(0,1fr)}.lounge-rail-r{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;align-items:start}}
-@media(max-width:760px){.lounge-grid{grid-template-columns:1fr}.lounge-rail-r{display:block}}
-.topic-row{display:flex;align-items:center;gap:10px;padding:9px 8px;border-radius:12px;text-decoration:none;color:inherit}
-.topic-row:hover{background:rgba(79,195,255,.07)}
-.topic-row.on{background:rgba(79,195,255,.13)}
-.topic-hash{flex:0 0 34px;width:34px;height:34px;border-radius:10px;background:rgba(79,195,255,.14);display:flex;align-items:center;justify-content:center;font-weight:800;color:#4fc3ff}
-.topic-main{flex:1;min-width:0}
-.topic-name{display:block;font-weight:700}
-.topic-sub{display:block;font-size:12px;color:#a9cdec}
-html.light .topic-sub{color:#64748b}
-.follow-btn{width:auto;padding:5px 13px;border-radius:999px;font-size:12.5px;margin:0}
-.follow-btn.following{background:#334155}
-.lounge-filter{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px}
-.lounge-filter a{padding:7px 14px;border-radius:999px;border:1px solid rgba(140,200,255,.25);color:#f2f8ff;text-decoration:none;font-weight:700;font-size:13px}
-.lounge-filter a.on{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff;border-color:transparent}
-html.light .lounge-filter a{color:#0c2531;border-color:#cbd5e1}
-html.light .lounge-filter a.on{color:#fff}
-.lp-head{display:flex;gap:10px;align-items:flex-start}
-.lp-meta{flex:1;min-width:0}
-.lp-name{font-weight:700}
-.lp-sub{font-size:12.5px;color:#a9cdec}
-html.light .lp-sub{color:#64748b}
-.lp-body{margin:8px 0 4px;white-space:pre-wrap;overflow-wrap:break-word}
-.lp-actions{display:flex;gap:16px;align-items:center;margin-top:8px;font-size:13px}
-.lp-actions form{margin:0}
-.meetup-card{background:linear-gradient(150deg,#0ea5e9,#0284c7);color:#fff;border:none}
-.meetup-card h2{color:#fff}
-.meetup-card .muted{color:#d6e9ff}
-.poll-opt{display:block;width:100%;text-align:left;margin:6px 0}
-.poll-bar{height:8px;border-radius:99px;background:rgba(140,200,255,.18);overflow:hidden;margin:4px 0 10px}
-.poll-bar i{display:block;height:100%;background:linear-gradient(90deg,#56c2ff,#0086E8)}
-.now-row{display:flex;align-items:center;gap:10px;padding:7px 0}
-.now-row .p-btn{margin-left:auto}
 """
 
 # Auto-fills the city when an airport code is typed on the Check-In form.
@@ -3180,7 +3092,6 @@ def _menu_html(user, title):
         pending = 0
     items = [
         ("home", "🏠", "Home", url_for("index"), 0),
-        ("lounge", "🛋", "Crew Lounge", url_for("lounge"), 0),
         ("checkin", "📍", "Check-In", url_for("board"), 0),
         ("hotels", "🛏", "Hotels", url_for("hotels"), 0),
         ("restaurants", "🍽", "Restaurants", url_for("restaurants"), 0),
@@ -3190,7 +3101,7 @@ def _menu_html(user, title):
         ("profile", "👤", "My Profile", url_for("profile"), 0),
         ("myreviews", "⭐", "My Reviews", url_for("my_reviews"), 0),
     ]
-    active = {"Home": "home", "Crew Lounge": "lounge", "Check-In": "checkin", "Hotels": "hotels",
+    active = {"Home": "home", "Check-In": "checkin", "Hotels": "hotels",
               "Restaurants": "restaurants", "Attractions": "attractions",
               "Friends": "friends", "Messages": "messages",
               "My Profile": "profile", "My Reviews": "myreviews"}.get(title, "")
@@ -3207,7 +3118,7 @@ def _menu_html(user, title):
 
 def _nav_active_key(title):
     """Which primary tab a page lights up (pill nav + bottom tab bar)."""
-    return {"Home": "home", "Crew Lounge": "lounge", "Hotels": "hotels",
+    return {"Home": "home", "Hotels": "hotels",
             "Restaurants": "restaurants", "Messages": "messages"}.get(title, "")
 
 
@@ -3219,14 +3130,13 @@ def _nav_unread(user):
 
 
 def _topnav_html(user, title):
-    """The primary pill nav in the topbar (approved Crew Lounge
-    rendition): Home · Crew Lounge · Hotels · Restaurants · Messages.
+    """The primary pill nav in the topbar:
+    Home · Hotels · Restaurants · Messages.
     Hidden at phone widths, where the bottom tab bar takes over."""
     active = _nav_active_key(title)
     unread = _nav_unread(user)
     badge = f'<span class="msgdot">{unread}</span>' if unread else ""
     items = [("home", "Home", url_for("index"), ""),
-             ("lounge", "Crew Lounge", url_for("lounge"), ""),
              ("hotels", "Hotels", url_for("hotels"), ""),
              ("restaurants", "Restaurants", url_for("restaurants"), ""),
              ("messages", "Messages", url_for("messages"), badge)]
@@ -3237,13 +3147,12 @@ def _topnav_html(user, title):
 
 
 def _tabbar_html(user, title):
-    """The mobile bottom tab bar: same five primary tabs as the pill
-    nav, with the rendition's shortened labels (Lounge / Food)."""
+    """The mobile bottom tab bar: the same primary tabs as the pill
+    nav, with shortened labels (Food)."""
     active = _nav_active_key(title)
     unread = _nav_unread(user)
     badge = f'<span class="menu-badge">{unread}</span>' if unread else ""
     items = [("home", "🏠", "Home", url_for("index"), ""),
-             ("lounge", "🛋", "Lounge", url_for("lounge"), ""),
              ("hotels", "🛏", "Hotels", url_for("hotels"), ""),
              ("restaurants", "🍽", "Food", url_for("restaurants"), ""),
              ("messages", "💬", "Messages", url_for("messages"), badge)]
@@ -3259,7 +3168,7 @@ def page(title, user, body, flash=None, error=None, chat=False):
     err = f'<div class="error">{error}</div>' if error else ""
     chrome, after, wrap_cls = "", "", "wrap"
     if user:
-        wrap_cls = "wrap wrap-wide" if title in ("Home", "Messages", "Crew Lounge") else "wrap"
+        wrap_cls = "wrap wrap-wide" if title in ("Home", "Messages") else "wrap"
         if chat:
             wrap_cls += " wrap-chat"
         sound_btn = ('<button id="sound_toggle" class="icon-btn" onclick="pccToggleSound(this)" title="Check-in and message sounds">🔔</button>')
@@ -5958,11 +5867,6 @@ def admin():
     flagged = db.execute(
         "SELECT review_id, COUNT(*) AS c FROM reports GROUP BY review_id "
         "ORDER BY c DESC, review_id").fetchall()
-    lounge_flagged = db.execute(
-        "SELECT post_id, COUNT(*) AS c FROM lounge_post_reports GROUP BY post_id "
-        "ORDER BY c DESC, post_id").fetchall()
-    lounge_posts_by_id = {p["id"]: p for p in db.execute(
-        "SELECT * FROM lounge_posts").fetchall()}
 
     # --- totals + this week ---
     n_users_w = sum(1 for u in users if _in_week(_to_date(u["created_at"])))
@@ -6114,32 +6018,6 @@ def admin():
                             f'<button type="submit" style="background:#7f1d1d;width:auto;padding:4px 10px" '
                             f'onclick="return confirm(\'Remove {esc(author_name)} and delete their account and all their content? This cannot be undone.\')">Remove author</button></form>'
                             if author and r["user_id"] != user["id"] else "")
-                         + '</li>')
-    for f in lounge_flagged:
-        p = lounge_posts_by_id.get(f["post_id"])
-        if not p:
-            continue
-        hidden = " \u2014 hidden from others" if f["c"] >= 3 else ""
-        author = next((u for u in users if u["id"] == p["user_id"]), None)
-        author_name = author["name"] if author else "Unknown"
-        excerpt = (p["body"] or "")[:80]
-        flagged_rows += (f"<li><strong>Crew Lounge post</strong> "
-                         f"({esc(LOUNGE_TOPIC_NAMES.get(p['topic'], p['topic']))}) "
-                         f"by {esc(author_name)} \u2014 {f['c']} report{'s' if f['c'] != 1 else ''}"
-                         f"{hidden}<br><span class='muted'>{esc(excerpt)}</span>"
-                         f'<form method="post" action="{url_for("admin_delete_lounge_post", post_id=p["id"])}" '
-                         f'style="display:inline;margin-left:8px">'
-                         f'<button type="submit" style="background:#7f1d1d;width:auto;padding:4px 10px" '
-                         f'onclick="return confirm(\'Delete this Lounge post?\')">Delete post</button></form>'
-                         f'<form method="post" action="{url_for("admin_dismiss_lounge_reports", post_id=p["id"])}" '
-                         f'style="display:inline;margin-left:8px">'
-                         f'<button type="submit" style="width:auto;padding:4px 10px" '
-                         f'onclick="return confirm(\'Dismiss the report(s) and keep this post?\')">Dismiss report</button></form>'
-                         + (f'<form method="post" action="{url_for("admin_remove_user", user_id=p["user_id"])}" '
-                            f'style="display:inline;margin-left:8px">'
-                            f'<button type="submit" style="background:#7f1d1d;width:auto;padding:4px 10px" '
-                            f'onclick="return confirm(\'Remove {esc(author_name)} and delete their account and all their content? This cannot be undone.\')">Remove author</button></form>'
-                            if author and p["user_id"] != user["id"] else "")
                          + '</li>')
     attention = ""
     if flagged_rows or n_pending_requests:
@@ -6304,35 +6182,6 @@ def admin_dismiss_reports(review_id):
         return page("Admin", user, '<div class="card"><p class="muted">Not available.</p></div>')
     db = get_db()
     db.execute("DELETE FROM reports WHERE review_id=?", (review_id,))
-    db.commit()
-    return redirect(url_for("admin"))
-
-
-@app.route("/admin/delete-lounge-post/<int:post_id>", methods=["POST"])
-@login_required
-def admin_delete_lounge_post(post_id):
-    """Owner removes a reported Crew Lounge post (reports are acted on
-    within 24 hours \u2014 Apple Guideline 1.2)."""
-    user = current_user()
-    if not _is_admin(user):
-        return page("Admin", user, '<div class="card"><p class="muted">Not available.</p></div>')
-    db = get_db()
-    db.execute("DELETE FROM lounge_post_reports WHERE post_id=?", (post_id,))
-    db.execute("DELETE FROM lounge_posts WHERE id=?", (post_id,))
-    db.commit()
-    return redirect(url_for("admin"))
-
-
-@app.route("/admin/dismiss-lounge-reports/<int:post_id>", methods=["POST"])
-@login_required
-def admin_dismiss_lounge_reports(post_id):
-    """Owner judges Lounge reports unfounded: delete only the report
-    rows (a post hidden by 3+ flags becomes visible again)."""
-    user = current_user()
-    if not _is_admin(user):
-        return page("Admin", user, '<div class="card"><p class="muted">Not available.</p></div>')
-    db = get_db()
-    db.execute("DELETE FROM lounge_post_reports WHERE post_id=?", (post_id,))
     db.commit()
     return redirect(url_for("admin"))
 
@@ -8729,536 +8578,6 @@ def restaurants():
     ext = external_results_html("restaurant", data, user) if data else ""
     body = card + ext + saved_reviews_section("restaurant", user, q, scope, sort, tag, mode=mode)
     return page("Restaurants", user, body)
-
-# ---------------------------------------------------------------- crew lounge
-# The Crew Lounge (2026-12-24): a primary tab inside the site, built to
-# the approved rendition — topics, a post feed, a nightly meetup card,
-# "In the Lounge now", and a poll. ENTERING is a Premium feature: the
-# crew_lounge option in PREMIUM_OPTIONS gates every Lounge route
-# server-side (see _can_enter_lounge). Moderation mirrors reviews: any
-# member can report a post, 3+ reports hide it from everyone but its
-# author, and flagged posts surface in /admin's Needs attention.
-LOUNGE_TOPICS = [
-    ("eats", "Layover Eats", "Where crew actually eat"),
-    ("hotels", "Hotel Hacks", "Quiet floors, late checkout, shuttles"),
-    ("meetups", "Meetups", "Coffee, walks & crew dinners"),
-    ("talk", "Talk Shop", "Schedules, bidding & the job"),
-]
-LOUNGE_TOPIC_NAMES = {k: n for k, n, _s in LOUNGE_TOPICS}
-
-
-def _lounge_gate(user):
-    """For members without the Crew Lounge Premium option: the
-    on-design notice page. Returns None when the member may enter.
-    Every Lounge route runs this BEFORE any Lounge query, so no
-    posts, topics, poll or member data reach a non-premium account."""
-    if _can_enter_lounge(user):
-        return None
-    body = ('<div class="card" style="text-align:center;padding:34px 22px">'
-            '<div style="font-size:44px">\U0001f6cb</div>'
-            '<h2>Crew Lounge is a Premium feature</h2>'
-            '<p class="muted" style="max-width:440px;margin:10px auto">The Lounge \u2014 crew posts, '
-            'tonight&rsquo;s meetup and the Lounge poll \u2014 is part of BtwnFlghts Premium. '
-            'It isn&rsquo;t switched on for your account yet.</p>'
-            f'<p><a class="p-btn" href="{url_for("index")}">Back to Home</a></p></div>')
-    return page("Crew Lounge", user, body)
-
-
-def _lounge_current_checkins(db):
-    """{user_id: current check-in row} for everyone, found the same way
-    the admin dashboard finds current check-ins."""
-    rows = db.execute(
-        "SELECT * FROM checkins ORDER BY created_at DESC, id DESC").fetchall()
-    out = {}
-    for c in rows:
-        if c["user_id"] not in out and is_current(c):
-            out[c["user_id"]] = c
-    return out
-
-
-def _lounge_near(my_checkin, their_checkin):
-    """Same-area rule as Friends in the same area on Home: airports
-    within 25 miles on the bundled dataset coordinates; when either
-    side has no coordinates, same airport or same city decides."""
-    if not my_checkin or not their_checkin:
-        return False
-    mc = AIRPORT_COORDS.get((my_checkin["airport_code"] or "").strip().upper())
-    tc = AIRPORT_COORDS.get((their_checkin["airport_code"] or "").strip().upper())
-    if mc and tc:
-        return haversine_miles(mc[0], mc[1], tc[0], tc[1]) <= 25
-    return area_matches(my_checkin, their_checkin["airport_code"],
-                        their_checkin["city"])
-
-
-def _lounge_ago(ts):
-    """A stored timestamp as a short relative time ('24 min ago')."""
-    dt = _to_device_dt(ts)
-    if not dt:
-        return ""
-    secs = (datetime.now(_device_tz()) - dt).total_seconds()
-    if secs < 90:
-        return "just now"
-    if secs < 3600:
-        return f"{int(secs // 60)} min ago"
-    if secs < 86400:
-        h = int(secs // 3600)
-        return "1 hr ago" if h == 1 else f"{h} hrs ago"
-    d = int(secs // 86400)
-    return "1 day ago" if d == 1 else f"{d} days ago"
-
-
-def _hidden_lounge_post_ids():
-    """Lounge post ids flagged by 3+ members -> report count (the
-    reviews rule). Cached per request."""
-    if not hasattr(g, "_hidden_lounge"):
-        rows = get_db().execute(
-            "SELECT post_id, COUNT(*) AS c FROM lounge_post_reports "
-            "GROUP BY post_id HAVING COUNT(*) >= 3").fetchall()
-        g._hidden_lounge = {r["post_id"]: r["c"] for r in rows}
-    return g._hidden_lounge
-
-
-@app.route("/lounge")
-@login_required
-def lounge():
-    user = current_user()
-    gate = _lounge_gate(user)
-    if gate is not None:
-        return gate
-    db = get_db()
-    uid = user["id"]
-    checkin = current_checkin(uid)
-    topic = request.args.get("topic", "all")
-    if topic != "all" and topic not in LOUNGE_TOPIC_NAMES:
-        topic = "all"
-    view = request.args.get("view", "all")
-    if view not in ("all", "near", "friends", "following"):
-        view = "all"
-    follows = {r["topic"] for r in db.execute(
-        "SELECT topic FROM lounge_topic_follows WHERE user_id=?",
-        (uid,)).fetchall()}
-    cur_map = _lounge_current_checkins(db)
-    users_by_id = {u["id"]: {"name": u["name"], "position": u["position"]}
-                   for u in db.execute(
-                       "SELECT id, name, position FROM users").fetchall()}
-    friend_ids = {r["friend_id"] for r in db.execute(
-        "SELECT friend_id FROM friends WHERE user_id=?", (uid,)).fetchall()}
-
-    # --- header band ---
-    chips = ""
-    if checkin:
-        where = esc(checkin["city"] or "")
-        if checkin["state"]:
-            where += f', {esc(checkin["state"])}'
-        chips += (f'<span class="lounge-chip">Checked in \u00b7 '
-                  f'{esc(checkin["airport_code"])} \u2014 {where}</span>')
-    n_now = sum(1 for u2 in cur_map if u2 != uid)
-    chips += (f'<span class="lounge-chip">{n_now} crew in the Lounge now</span>')
-    if checkin:
-        n_near = sum(1 for u2, c2 in cur_map.items()
-                     if u2 != uid and _lounge_near(checkin, c2))
-        chips += (f'<span class="lounge-chip">{n_near} checked in near '
-                  f'{esc(checkin["airport_code"])}</span>')
-    head = (f'<div class="lounge-head"><h1>Crew Lounge</h1>'
-            f'<p class="lounge-sub">The crew room that travels with you\u2026</p>'
-            f'<div class="lounge-chips">{chips}</div></div>')
-
-    # --- topics (left rail) ---
-    topic_rows = [
-        f'<a class="topic-row{" on" if topic == "all" else ""}" '
-        f'href="{url_for("lounge", topic="all", view=view)}">'
-        '<span class="topic-hash">#</span><span class="topic-main">'
-        '<span class="topic-name">All topics</span>'
-        '<span class="topic-sub">Everything in the Lounge</span></span></a>']
-    for key, name, sub in LOUNGE_TOPICS:
-        fol = key in follows
-        topic_rows.append(
-            f'<div class="topic-row{" on" if topic == key else ""}">'
-            f'<a href="{url_for("lounge", topic=key, view=view)}" '
-            'style="display:flex;align-items:center;gap:10px;flex:1;min-width:0;'
-            'text-decoration:none;color:inherit">'
-            f'<span class="topic-hash">#</span><span class="topic-main">'
-            f'<span class="topic-name">{esc(name)}</span>'
-            f'<span class="topic-sub">{esc(sub)}</span></span></a>'
-            f'<form method="post" style="margin:0" '
-            f'action="{url_for("lounge_follow_topic", topic_key=key, topic=topic, view=view)}">'
-            f'<button type="submit" class="follow-btn{" following" if fol else ""}">'
-            f'{"Following" if fol else "Follow"}</button></form></div>')
-    topics_card = ('<div class="card"><h2>Lounge topics</h2>'
-                   + "".join(topic_rows) + '</div>')
-
-    # --- tonight's meetup (left rail) ---
-    if checkin:
-        code = (checkin["airport_code"] or "").upper()
-        today = _device_today().isoformat()
-        rsvps = db.execute(
-            "SELECT r.user_id AS uid FROM lounge_meetup_rsvps r "
-            "WHERE r.airport_code=? AND r.meetup_date=? ORDER BY r.created_at",
-            (code, today)).fetchall()
-        im_in = any(r["uid"] == uid for r in rsvps)
-        faces = "".join(_avatar_html(r["uid"], 30) for r in rsvps[:4])
-        if len(rsvps) > 4:
-            faces += (f'<span style="display:inline-flex;align-items:center;'
-                      f'justify-content:center;width:30px;height:30px;border-radius:50%;'
-                      f'background:#334155;color:#e2e8f0;font-weight:700;font-size:12px;'
-                      f'vertical-align:middle">+{len(rsvps) - 4}</span>')
-        if rsvps:
-            firsts = [esc((users_by_id.get(r["uid"], {}).get("name") or "Crew").split()[0])
-                      for r in rsvps[:3]]
-            shown = ", ".join(firsts)
-            if len(rsvps) > 3:
-                shown += f' & {len(rsvps) - 3} more'
-            who = (f'<p style="margin:8px 0">{len(rsvps)} crew are in \u2014 '
-                   f'{shown}</p>')
-        else:
-            who = '<p style="margin:8px 0">No one&rsquo;s in yet \u2014 be the first.</p>'
-        meetup_card = (
-            f'<div class="card meetup-card"><h2>Tonight near {esc(code)}</h2>'
-            '<p style="font-weight:700;font-size:17px;margin:4px 0">Crew coffee &amp; meetup</p>'
-            '<p class="muted" style="margin:2px 0">Today \u00b7 5:30 PM, before the early reports</p>'
-            f'<p class="muted" style="margin:2px 0">{esc(checkin["city"] or "")} \u2014 near the airport hotels</p>'
-            f'<div style="margin:10px 0 2px">{faces}</div>{who}'
-            f'<form method="post" action="{url_for("lounge_meetup_rsvp")}">'
-            f'<button type="submit">{"\u2713 You&rsquo;re in \u2014 tap to undo" if im_in else "I&rsquo;m in"}</button>'
-            '</form></div>')
-    else:
-        meetup_card = ('<div class="card meetup-card"><h2>Tonight&rsquo;s meetup</h2>'
-                       '<p class="muted">Check in to see tonight&rsquo;s meetup '
-                       'near you and join in.</p></div>')
-
-    # --- composer (center) ---
-    sel_topic = topic if topic in LOUNGE_TOPIC_NAMES else "talk"
-    opts = "".join(
-        f'<option value="{k}"{" selected" if k == sel_topic else ""}>{esc(n)}</option>'
-        for k, n, _s in LOUNGE_TOPICS)
-    composer = (
-        '<div class="card"><h2>Start a Lounge post</h2>'
-        f'<form method="post" action="{url_for("lounge_post_create")}">'
-        f'<div style="display:flex;gap:10px;align-items:flex-start">'
-        f'{_avatar_html(uid, 40)}'
-        '<textarea name="body" rows="3" maxlength="1000" '
-        'placeholder="Share a tip, ask the crew, or say who&rsquo;s in town\u2026" '
-        'style="flex:1"></textarea></div>'
-        f'<label style="margin-top:10px">Topic</label>'
-        f'<select name="topic">{opts}</select>'
-        '<p class="muted" style="font-size:12.5px">Visible to Crew Lounge members</p>'
-        '<button type="submit">Post to the Lounge</button></form></div>')
-
-    # --- feed (center) ---
-    def _view_url(v):
-        return url_for("lounge", topic=topic, view=v)
-    near_lbl = (f'Near {esc(checkin["airport_code"])}' if checkin else "Near me")
-    filter_row = (
-        '<div class="lounge-filter"><span class="muted" style="font-weight:700">Show:</span>'
-        f'<a class="{"on" if view == "all" else ""}" href="{_view_url("all")}">All posts</a>'
-        f'<a class="{"on" if view == "near" else ""}" href="{_view_url("near")}">{near_lbl}</a>'
-        f'<a class="{"on" if view == "friends" else ""}" href="{_view_url("friends")}">Friends</a>'
-        f'<a class="{"on" if view == "following" else ""}" href="{_view_url("following")}">Following</a></div>')
-    hidden = _hidden_lounge_post_ids()
-    blocked = blocked_ids(uid)
-    rows = db.execute(
-        "SELECT p.*, u.name AS author_name, u.position AS author_position "
-        "FROM lounge_posts p JOIN users u ON u.id = p.user_id "
-        "ORDER BY p.created_at DESC, p.id DESC LIMIT 200").fetchall()
-    posts = []
-    for p in rows:
-        if p["user_id"] in blocked and p["user_id"] != uid:
-            continue
-        if p["id"] in hidden and p["user_id"] != uid:
-            continue
-        if topic != "all" and p["topic"] != topic:
-            continue
-        if view == "friends" and p["user_id"] != uid and p["user_id"] not in friend_ids:
-            continue
-        if view == "following" and p["topic"] not in follows:
-            continue
-        if view == "near" and p["user_id"] != uid:
-            if not checkin or not _lounge_near(checkin, cur_map.get(p["user_id"])):
-                continue
-        posts.append(p)
-    posts = posts[:50]
-    cards = ""
-    for p in posts:
-        ac = cur_map.get(p["user_id"])
-        sub = esc(p["author_position"] or "Crew")
-        if ac:
-            sub += f' \u00b7 {esc(ac["airport_code"])}'
-        sub += (f' \u00b7 {esc(LOUNGE_TOPIC_NAMES.get(p["topic"], "Talk Shop"))}'
-                f' \u00b7 {_lounge_ago(p["created_at"])}')
-        if p["user_id"] == uid:
-            actions = (f'<form method="post" action="{url_for("lounge_post_delete", post_id=p["id"])}" '
-                       'onsubmit="return confirm(\'Delete this post?\')">'
-                       '<button type="submit" class="follow-btn following">Delete</button></form>')
-        else:
-            actions = f'<a href="{url_for("lounge_post_report", post_id=p["id"])}">Report</a>'
-        notice = ""
-        if p["id"] in hidden:
-            notice = (f'<p class="muted">Hidden from other members \u2014 flagged by '
-                      f'{hidden[p["id"]]} members.</p>')
-        cards += (f'<div class="card"><div class="lp-head">{_avatar_html(p["user_id"], 42)}'
-                  f'<div class="lp-meta"><span class="lp-name">{esc(p["author_name"])}</span><br>'
-                  f'<span class="lp-sub">{sub}</span></div></div>'
-                  f'<p class="lp-body">{esc(p["body"])}</p>{notice}'
-                  f'<div class="lp-actions">{actions}</div></div>')
-    if not cards:
-        if view == "near" and not checkin:
-            empty_msg = "Check in to see posts from crew near you."
-        elif view == "following":
-            empty_msg = "Follow a topic and its posts will show up here."
-        elif view == "friends":
-            empty_msg = "No posts from your friends yet."
-        else:
-            empty_msg = "No posts yet \u2014 start the conversation."
-        cards = f'<div class="card"><p class="muted">{empty_msg}</p></div>'
-    feed = filter_row + cards
-
-    # --- in the Lounge now (right rail) ---
-    if not checkin:
-        now_card = ('<div class="card"><h2>In the Lounge now</h2>'
-                    '<p class="muted">Check in to see who&rsquo;s in the Lounge.</p></div>')
-    else:
-        blocked_both = blocked_ids(uid) | blocked_by_ids(uid)
-        near_list, friend_list = [], []
-        for ouid, oc in cur_map.items():
-            if ouid == uid or ouid in blocked_both:
-                continue
-            if _lounge_near(checkin, oc):
-                near_list.append(ouid)
-            elif ouid in friend_ids:
-                friend_list.append(ouid)
-        ordered = near_list + friend_list
-        rows_html = ""
-        for ouid in ordered[:12]:
-            oc = cur_map[ouid]
-            ou = users_by_id.get(ouid) or {}
-            rows_html += (
-                f'<div class="now-row">{_avatar_html(ouid, 34)}'
-                f'<span><strong>{esc(ou.get("name") or "Member")}</strong><br>'
-                f'<span class="lp-sub">{esc(ou.get("position") or "Crew")} \u00b7 '
-                f'{esc(oc["airport_code"])}</span></span>'
-                f'<a class="p-btn" style="min-height:34px;padding:6px 13px;font-size:13px" '
-                f'href="{url_for("conversation", user_id=ouid)}">Message</a></div>')
-        if not rows_html:
-            rows_html = '<p class="muted">No crew checked in near you right now.</p>'
-        extra = (f'<p class="muted">+{len(ordered) - 12} more</p>'
-                 if len(ordered) > 12 else "")
-        now_card = (f'<div class="card"><h2>In the Lounge now</h2>{rows_html}{extra}'
-                    '<p class="muted" style="font-size:12.5px;margin-bottom:0">Only crew checked in '
-                    'near you \u2014 or your friends \u2014 appear here, and only while you&rsquo;re '
-                    'checked in yourself. Same rule as Friends in the same area on Home.</p></div>')
-
-    # --- poll (right rail) ---
-    poll_card = ""
-    poll = db.execute(
-        "SELECT * FROM lounge_polls WHERE active=1 ORDER BY id LIMIT 1").fetchone()
-    if poll:
-        options = db.execute(
-            "SELECT * FROM lounge_poll_options WHERE poll_id=? ORDER BY sort, id",
-            (poll["id"],)).fetchall()
-        counts = {v["option_id"]: v["n"] for v in db.execute(
-            "SELECT option_id, COUNT(*) AS n FROM lounge_poll_votes "
-            "WHERE poll_id=? GROUP BY option_id", (poll["id"],)).fetchall()}
-        total = sum(counts.values())
-        my_vote = db.execute(
-            "SELECT option_id FROM lounge_poll_votes WHERE poll_id=? AND user_id=?",
-            (poll["id"], uid)).fetchone()
-        inner = (f'<h2>Lounge poll</h2>'
-                 f'<p style="font-weight:700">{esc(poll["question"])}</p>')
-        if my_vote:
-            for o in options:
-                n = counts.get(o["id"], 0)
-                pct = round(n * 100 / total) if total else 0
-                mine = ' \u2713' if o["id"] == my_vote["option_id"] else ''
-                inner += (f'<div>{esc(o["label"])}{mine} \u2014 {pct}%</div>'
-                          f'<div class="poll-bar"><i style="width:{pct}%"></i></div>')
-            inner += (f'<p class="muted" style="margin-bottom:0">{total} crew '
-                      f'vote{"s" if total != 1 else ""}</p>')
-        else:
-            for o in options:
-                inner += (f'<form method="post" action="{url_for("lounge_poll_vote")}">'
-                          f'<input type="hidden" name="option_id" value="{o["id"]}">'
-                          f'<button type="submit" class="poll-opt">{esc(o["label"])}</button></form>')
-            inner += (f'<p class="muted" style="margin-bottom:0">{total} crew '
-                      f'vote{"s" if total != 1 else ""} \u00b7 results show after you vote</p>')
-        poll_card = f'<div class="card">{inner}</div>'
-
-    how_card = ('<div class="card"><h2>How the Lounge works</h2><ul>'
-                '<li>Posts are visible to Crew Lounge members.</li>'
-                '<li>Your check-in decides who shows up near you \u2014 '
-                'nothing is shared unless you check in.</li>'
-                '<li>Flag a post that breaks the rules; 3 flags hide it.</li>'
-                '<li>Be kind \u2014 it&rsquo;s a small crew world.</li></ul></div>')
-
-    body = (head
-            + '<div class="lounge-grid">'
-            + f'<div class="lounge-rail-l">{topics_card}{meetup_card}</div>'
-            + f'<div class="lounge-feedcol">{composer}{feed}</div>'
-            + f'<div class="lounge-rail-r">{now_card}{poll_card}{how_card}</div>'
-            + '</div>')
-    notes = get_flashed_messages()
-    return page("Crew Lounge", user, body,
-                flash=" ".join(notes) if notes else None)
-
-
-@app.route("/lounge/post", methods=["POST"])
-@login_required
-def lounge_post_create():
-    user = current_user()
-    if not _can_enter_lounge(user):
-        return redirect(url_for("lounge"))
-    topic = request.form.get("topic", "talk")
-    if topic not in LOUNGE_TOPIC_NAMES:
-        topic = "talk"
-    body_text = request.form.get("body", "").strip()
-    if body_text:
-        db = get_db()
-        db.execute("INSERT INTO lounge_posts (user_id, topic, body) VALUES (?,?,?)",
-                   (user["id"], topic, body_text[:1000]))
-        db.commit()
-    return redirect(url_for("lounge", topic=topic))
-
-
-@app.route("/lounge/post/<int:post_id>/delete", methods=["POST"])
-@login_required
-def lounge_post_delete(post_id):
-    user = current_user()
-    if not _can_enter_lounge(user):
-        return redirect(url_for("lounge"))
-    db = get_db()
-    p = db.execute("SELECT * FROM lounge_posts WHERE id=?", (post_id,)).fetchone()
-    if p and p["user_id"] == user["id"]:
-        db.execute("DELETE FROM lounge_post_reports WHERE post_id=?", (post_id,))
-        db.execute("DELETE FROM lounge_posts WHERE id=?", (post_id,))
-        db.commit()
-    return redirect(url_for("lounge"))
-
-
-@app.route("/lounge/post/<int:post_id>/report", methods=["GET", "POST"])
-@login_required
-def lounge_post_report(post_id):
-    user = current_user()
-    if not _can_enter_lounge(user):
-        return redirect(url_for("lounge"))
-    db = get_db()
-    p = db.execute(
-        "SELECT p.*, u.name AS author FROM lounge_posts p "
-        "JOIN users u ON u.id = p.user_id WHERE p.id=?", (post_id,)).fetchone()
-    if not p:
-        return "Not found", 404
-    if p["user_id"] == user["id"]:
-        return redirect(url_for("lounge"))
-    if request.method == "POST":
-        reason = request.form.get("reason", "").strip() or "Other"
-        inserted = False
-        try:
-            db.execute(
-                "INSERT INTO lounge_post_reports (post_id, reporter_id, reason) "
-                "VALUES (?,?,?)", (post_id, user["id"], reason))
-            db.commit()
-            inserted = True
-        except _INTEGRITY_ERRORS:
-            db.rollback()
-        if inserted:
-            admin_email = os.environ.get("ADMIN_EMAIL", "").strip()
-            if admin_email:
-                send_email(admin_email, "BtwnFlghts: a Crew Lounge post was reported",
-                           f"{user['name']} reported a Crew Lounge post by {p['author']} "
-                           f"(reason: {reason}).\n\n"
-                           "Lounge posts flagged by 3 members are hidden automatically. "
-                           "You can delete the post from the Admin dashboard "
-                           "(Needs attention) \u2014 reports are acted on within 24 hours.")
-        if hasattr(g, "_hidden_lounge"):
-            delattr(g, "_hidden_lounge")
-        return redirect(url_for("lounge"))
-    body = f"""<div class="card"><h2>Report post</h2>
-      <p class="muted">Flag this Crew Lounge post by <strong>{esc(p['author'])}</strong>. Posts flagged by 3 members are hidden.</p>
-      <p>{esc(p['body'][:140])}</p>
-      <form method="post"><label>Reason</label><select name="reason">
-      <option>Spam</option><option>Inappropriate</option><option>Inaccurate</option><option>Other</option>
-      </select><button type="submit">Send report</button></form></div>"""
-    return page("Report post", user, body)
-
-
-@app.route("/lounge/topic/<topic_key>/follow", methods=["POST"])
-@login_required
-def lounge_follow_topic(topic_key):
-    user = current_user()
-    if not _can_enter_lounge(user):
-        return redirect(url_for("lounge"))
-    if topic_key in LOUNGE_TOPIC_NAMES:
-        db = get_db()
-        row = db.execute(
-            "SELECT 1 AS x FROM lounge_topic_follows WHERE user_id=? AND topic=?",
-            (user["id"], topic_key)).fetchone()
-        if row:
-            db.execute(
-                "DELETE FROM lounge_topic_follows WHERE user_id=? AND topic=?",
-                (user["id"], topic_key))
-        else:
-            db.execute(
-                "INSERT INTO lounge_topic_follows (user_id, topic) VALUES (?,?)",
-                (user["id"], topic_key))
-        db.commit()
-    back_topic = request.args.get("topic", "all")
-    back_view = request.args.get("view", "all")
-    return redirect(url_for("lounge", topic=back_topic, view=back_view))
-
-
-@app.route("/lounge/meetup/rsvp", methods=["POST"])
-@login_required
-def lounge_meetup_rsvp():
-    user = current_user()
-    if not _can_enter_lounge(user):
-        return redirect(url_for("lounge"))
-    checkin = current_checkin(user["id"])
-    if checkin:
-        code = (checkin["airport_code"] or "").upper()
-        today = _device_today().isoformat()
-        db = get_db()
-        row = db.execute(
-            "SELECT 1 AS x FROM lounge_meetup_rsvps "
-            "WHERE airport_code=? AND meetup_date=? AND user_id=?",
-            (code, today, user["id"])).fetchone()
-        if row:
-            db.execute(
-                "DELETE FROM lounge_meetup_rsvps "
-                "WHERE airport_code=? AND meetup_date=? AND user_id=?",
-                (code, today, user["id"]))
-        else:
-            db.execute(
-                "INSERT INTO lounge_meetup_rsvps (airport_code, meetup_date, user_id) "
-                "VALUES (?,?,?)", (code, today, user["id"]))
-        db.commit()
-    return redirect(url_for("lounge"))
-
-
-@app.route("/lounge/poll/vote", methods=["POST"])
-@login_required
-def lounge_poll_vote():
-    user = current_user()
-    if not _can_enter_lounge(user):
-        return redirect(url_for("lounge"))
-    db = get_db()
-    poll = db.execute(
-        "SELECT * FROM lounge_polls WHERE active=1 ORDER BY id LIMIT 1").fetchone()
-    try:
-        option_id = int(request.form.get("option_id", ""))
-    except (TypeError, ValueError):
-        option_id = None
-    if poll and option_id:
-        opt = db.execute(
-            "SELECT id FROM lounge_poll_options WHERE id=? AND poll_id=?",
-            (option_id, poll["id"])).fetchone()
-        if opt:
-            try:
-                db.execute(
-                    "INSERT INTO lounge_poll_votes (poll_id, user_id, option_id) "
-                    "VALUES (?,?,?)", (poll["id"], user["id"], option_id))
-                db.commit()
-            except _INTEGRITY_ERRORS:
-                db.rollback()
-    return redirect(url_for("lounge"))
-
 
 # ---------------------------------------------------------------- friends
 def _add_friendship(db, a, b):
