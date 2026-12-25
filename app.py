@@ -6400,7 +6400,31 @@ def admin_traffic():
                     '<p class="muted">The traffic report has not been generated yet. '
                     'It is rebuilt from the server logs every 30 minutes — '
                     'check back shortly.</p></div>')
-    return Response(report, mimetype="text/html")
+    return Response(_inject_traffic_backbar(report), mimetype="text/html")
+
+
+# The GoAccess report is a standalone page with none of the site's navigation,
+# which strands app users (no browser back button in the Capacitor shell).
+# Inject a slim fixed back bar at serve time; the generated report file on the
+# VPS is left untouched (a server script rebuilds it every 30 minutes).
+_TRAFFIC_BACKBAR = (
+    '<div id="bf-backbar" style="position:fixed;top:0;left:0;right:0;z-index:99999;'
+    'background:#0086E8;color:#ffffff;font-family:sans-serif;font-size:15px;'
+    'padding:10px 14px;display:flex;gap:18px;align-items:center;">'
+    '<a href="/admin" style="color:#ffffff;text-decoration:none;font-weight:bold;">&#8592; Admin</a>'
+    '<a href="/" style="color:#ffffff;text-decoration:none;font-weight:bold;">Home</a>'
+    '<span>Website traffic</span></div>'
+    '<style>body{padding-top:44px !important;}</style>'
+)
+
+
+def _inject_traffic_backbar(html):
+    if "bf-backbar" in html:
+        return html
+    m = re.search(r"<body[^>]*>", html, re.IGNORECASE)
+    if m:
+        return html[:m.end()] + _TRAFFIC_BACKBAR + html[m.end():]
+    return _TRAFFIC_BACKBAR + html
 
 @app.route("/admin/remove-photo/<int:user_id>", methods=["POST"])
 @login_required
