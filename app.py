@@ -2036,9 +2036,6 @@ nav a.active{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 10
 .brand-tag{font-family:'Poppins','Manrope',system-ui,sans-serif;font-style:italic;font-weight:400;font-size:8px;color:#ffffff;white-space:nowrap;margin-top:0;line-height:1.1;text-decoration:none}
 html.light .brand-tag{color:#0086E8}
 .brand-logo img{height:40px;width:auto;display:block}
-.topnav{margin:0 auto;display:flex;gap:8px}
-.topnav a{background:rgba(79,195,255,.10);border:1px solid rgba(140,200,255,.22);border-radius:999px;padding:12px 20px;color:#f2f8ff;text-decoration:none;font-weight:700;font-size:15px;position:relative}
-.topnav a.on{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff;border-color:transparent}
 .topbar-right{margin-left:auto;display:flex;align-items:center;gap:6px}
 .menu-btn{width:auto;background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff;border:none;font-weight:700;font-size:13px;border-radius:999px;padding:7px 12px;cursor:pointer;min-height:36px;font-family:inherit;white-space:nowrap;flex:0 0 auto}
 .menu-panel{background:rgba(8,42,78,.92);border:1px solid rgba(140,200,255,.28);border-radius:18px;padding:14px;margin:10px 0 4px;box-shadow:0 18px 40px rgba(0,0,0,.35)}
@@ -2346,7 +2343,7 @@ html.hide-resultsmap .resultsmap{display:none}
 .home-stack{display:flex;flex-direction:column;gap:20px;min-width:0}
 .home-stack .card{margin:0}
 @media(max-width:1020px){.home-grid{grid-template-columns:1fr 1fr}.home-stack{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}.qa-grid{grid-template-columns:repeat(2,1fr)}}
-@media(max-width:680px){.hero{padding:20px 16px}.hero h1{font-size:24px}.brand-logo img{height:32px}.menu-btn{padding:6px 9px;font-size:12px;min-height:34px}.brand-logo img{height:28px}.topbar{gap:5px}.topbar-logout{padding:6px 7px;font-size:12px;margin-left:0}.avatar-link img,.avatar-link .avatar-initial{width:32px;height:32px;font-size:15px}.hero-avatar img{max-width:64px;max-height:64px}.topbar{gap:6px;padding:calc(10px + env(safe-area-inset-top)) 2px 10px}.topbar-right{gap:2px}.topbar-div{display:none}.icon-btn{min-width:36px;padding:6px}.topnav a{padding:9px 6px;font-size:11px;white-space:nowrap;min-height:36px}.loc-actions{flex-direction:column}#locmap{height:240px!important}.rc-photo{flex:0 0 80px;width:80px;height:80px}.rc-top{gap:10px}}
+@media(max-width:680px){.hero{padding:20px 16px}.hero h1{font-size:24px}.brand-logo img{height:32px}.menu-btn{padding:6px 9px;font-size:12px;min-height:34px}.brand-logo img{height:28px}.topbar{gap:5px}.topbar-logout{padding:6px 7px;font-size:12px;margin-left:0}.avatar-link img,.avatar-link .avatar-initial{width:32px;height:32px;font-size:15px}.hero-avatar img{max-width:64px;max-height:64px}.topbar{gap:6px;padding:calc(10px + env(safe-area-inset-top)) 2px 10px}.topbar-right{gap:2px}.topbar-div{display:none}.icon-btn{min-width:36px;padding:6px}.loc-actions{flex-direction:column}#locmap{height:240px!important}.rc-photo{flex:0 0 80px;width:80px;height:80px}.rc-top{gap:10px}}
 .loc-card{background:rgba(8,42,78,.82);border:1px solid rgba(140,200,255,.22)}
 .loc-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .loc-head>*{min-width:0}
@@ -2375,9 +2372,9 @@ a.rev-row:hover{border-color:#4fc3ff}
 .reviews-grid .card{margin:0}
 @media(max-width:1020px){.reviews-grid{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:480px){.home-grid{grid-template-columns:1fr}.home-stack{grid-template-columns:1fr}.reviews-grid{grid-template-columns:1fr}.thumbs img{width:80px;height:80px}}
-@media(max-width:380px){.wrap{padding:10px}.topbar{padding:calc(8px + env(safe-area-inset-top)) 2px 8px;gap:4px}.brand-logo img{height:26px}.brand-tag{font-size:6.5px}.topbar-logout{padding:6px 8px;font-size:12px}.topnav a{padding:9px 6px;font-size:11px}.topbar-div{display:none}.icon-btn{min-width:36px;min-height:40px;padding:6px}.avatar-link img,.avatar-link .avatar-initial{width:28px;height:28px;font-size:13px}.hero-avatar img{max-width:56px;max-height:56px}.loc-head h2{font-size:20px}.loc-place{font-size:22px}.active-pill{font-size:12px;padding:3px 10px}#locmap{height:220px!important}}
+@media(max-width:380px){.wrap{padding:10px}.topbar{padding:calc(8px + env(safe-area-inset-top)) 2px 8px;gap:4px}.brand-logo img{height:26px}.brand-tag{font-size:6.5px}.topbar-logout{padding:6px 8px;font-size:12px}.topbar-div{display:none}.icon-btn{min-width:36px;min-height:40px;padding:6px}.avatar-link img,.avatar-link .avatar-initial{width:28px;height:28px;font-size:13px}.hero-avatar img{max-width:56px;max-height:56px}.loc-head h2{font-size:20px}.loc-place{font-size:22px}.active-pill{font-size:12px;padding:3px 10px}#locmap{height:220px!important}}
 /* Landscape orientation: sideways screens are wide but short, so compact vertically */
-@media (orientation:landscape) and (max-height:500px){.topbar{padding:calc(6px + env(safe-area-inset-top)) 4px 6px;gap:8px}.topbar-right{gap:4px}.brand-logo img{height:32px}.avatar-link img,.avatar-link .avatar-initial{width:32px;height:32px;font-size:15px}.topnav a{padding:12px 16px;font-size:14px}.hero{padding:14px 16px;margin:10px 0 14px;gap:14px}.hero h1{font-size:22px}.hero-sub{font-size:14px;margin-top:4px}.hero-avatar img{width:56px;height:56px}.home-grid{grid-template-columns:1fr 1fr}.home-stack{grid-template-columns:1fr 1fr}.reviews-grid{grid-template-columns:repeat(2,1fr)}.card{padding:12px;margin:10px 0}.home-grid,.home-stack,.reviews-grid{gap:14px}.wrap{padding:10px 16px}.minimap{height:140px}.resultsmap{height:180px}#locmap{height:180px!important}.qa-tile{min-height:72px}}
+@media (orientation:landscape) and (max-height:500px){.topbar{padding:calc(6px + env(safe-area-inset-top)) 4px 6px;gap:8px}.topbar-right{gap:4px}.brand-logo img{height:32px}.avatar-link img,.avatar-link .avatar-initial{width:32px;height:32px;font-size:15px}.hero{padding:14px 16px;margin:10px 0 14px;gap:14px}.hero h1{font-size:22px}.hero-sub{font-size:14px;margin-top:4px}.hero-avatar img{width:56px;height:56px}.home-grid{grid-template-columns:1fr 1fr}.home-stack{grid-template-columns:1fr 1fr}.reviews-grid{grid-template-columns:repeat(2,1fr)}.card{padding:12px;margin:10px 0}.home-grid,.home-stack,.reviews-grid{gap:14px}.wrap{padding:10px 16px}.minimap{height:140px}.resultsmap{height:180px}#locmap{height:180px!important}.qa-tile{min-height:72px}}
 @media (orientation:landscape) and (max-height:400px){.hero{padding:10px 14px;margin:8px 0 10px;gap:12px}.hero h1{font-size:20px}.hero-avatar img{width:48px;height:48px}.card{padding:10px}.minimap{height:120px}.resultsmap{height:160px}#locmap{height:160px!important}.topbar{padding:calc(4px + env(safe-area-inset-top)) 4px 4px}}
 @media (orientation:landscape) and (min-height:501px) and (max-height:850px){.hero{padding:18px 20px;margin:12px 0 16px}.hero h1{font-size:26px}.hero-avatar img{width:72px;height:72px}.card{padding:14px}.minimap{height:160px}.resultsmap{height:220px}#locmap{height:220px!important}}
 /* Light theme (dark is the default) */
@@ -2489,8 +2486,6 @@ html.light .mc-verr{color:#dc2626}
 html.light .mc-count.warn{color:#d97706}
 html.light .mc-count.over{color:#dc2626}
 html.light .topbar{background:rgba(233,242,238,.92);border-bottom-color:#cbd5e1}
-html.light .topnav a{background:#f1f5f9;border-color:#e2e8f0;color:#0c2531}
-html.light .topnav a.on{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff;border-color:transparent}
 html.light .icon-btn{color:#0c2531}
 html.light .topbar-div{background:#cbd5e1}
 html.light .hero{background:linear-gradient(115deg,#d7ece4 0%,#cde8dd 45%,#e9f2ee 100%);border-color:#cbd5e1}
@@ -3102,36 +3097,6 @@ def _menu_html(user, title):
             '<a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></div></div>')
 
 
-def _nav_active_key(title):
-    """Which primary tab a page lights up (pill nav + bottom tab bar)."""
-    return {"Home": "home", "Hotels": "hotels",
-            "Restaurants": "restaurants", "Messages": "messages"}.get(title, "")
-
-
-def _nav_unread(user):
-    try:
-        return _dm_unread_count(user["id"]) + _group_unread_count(user["id"])
-    except Exception:
-        return 0
-
-
-def _topnav_html(user, title):
-    """The primary pill nav in the topbar:
-    Home · Hotels · Restaurants · Messages.
-    Hidden at phone widths, where the bottom tab bar takes over."""
-    active = _nav_active_key(title)
-    unread = _nav_unread(user)
-    badge = f'<span class="msgdot">{unread}</span>' if unread else ""
-    items = [("home", "Home", url_for("index"), ""),
-             ("hotels", "Hotels", url_for("hotels"), ""),
-             ("restaurants", "Restaurants", url_for("restaurants"), ""),
-             ("messages", "Messages", url_for("messages"), badge)]
-    links = "".join(
-        f'<a class="{"on" if key == active else ""}" href="{href}">{label}{bdg}</a>'
-        for key, label, href, bdg in items)
-    return f'<nav class="topnav">{links}</nav>'
-
-
 def page(title, user, body, flash=None, error=None, chat=False):
     msg = f'<div class="flash">{flash}</div>' if flash else ""
     err = f'<div class="error">{error}</div>' if error else ""
@@ -3149,7 +3114,6 @@ def page(title, user, body, flash=None, error=None, chat=False):
         chrome = (f'<div class="topbar">'
                   f'<a href="{url_for("index")}" class="brand-logo"><img class="logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="logo-light-img" src="/static/logo-words-light.webp?v=4" alt="BtwnFlghts"><span class="brand-tag">&ldquo;Life Happens Between Flights.&rdquo;</span></a>'
                   f'{menu_btn}'
-                  f'{_topnav_html(user, title)}'
                   f'<div class="topbar-right">{sound_btn}{theme_btn}<span class="topbar-div"></span>{avatar}{logout_btn}</div>'
                   f'</div>'
                   f'{_menu_html(user, title)}')
