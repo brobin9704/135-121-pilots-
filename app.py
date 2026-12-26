@@ -2658,6 +2658,14 @@ html.light .rev-done{color:#2DD4BF}
 .lg-main{min-width:0}
 .lg-main .card:first-child{margin-top:0}
 @media(max-width:1020px){.lg-layout{grid-template-columns:minmax(0,1fr)}}
+.lg-all-link{display:none;margin:0 0 10px}
+.lg-all-link a{font-weight:700;text-decoration:none}
+@media(max-width:1020px){
+.lg-layout:not(.lg-open) .lg-main{display:none}
+.lg-layout.lg-open .lg-rail-left,.lg-layout.lg-open .lg-rail-right{display:none}
+.lg-layout.lg-open .lg-all-link{display:block}
+.lg-main>.card:first-of-type{margin-top:0}
+}
 .lg-group-title{font-size:20px;font-weight:600;letter-spacing:.08em;margin:4px 0 10px;color:#fff;font-family:'Poppins','Manrope',system-ui,sans-serif}
 .lg-lounge-row{display:flex;align-items:center;gap:6px;border:1px solid var(--border);border-radius:14px;padding:6px;margin-bottom:8px}
 .lg-lounge-row.on{background:var(--card-elev);border-color:var(--primary)}
@@ -2715,7 +2723,15 @@ html.light .lg-remove-btn{color:#C62828;border-color:rgba(198,40,40,.45)}
 .lg-act{background:var(--accent-soft);border:1px solid var(--border);color:var(--text);border-radius:999px;padding:7px 13px;font-size:14px;font-weight:600;cursor:pointer;text-decoration:none;width:auto;min-height:36px;display:inline-flex;align-items:center;box-sizing:border-box}
 .lg-act.on{background:rgba(212,175,113,.18);border-color:rgba(212,175,113,.55);color:var(--gold)}
 .lg-report-link{margin-left:auto}
-.lg-comment{border-top:1px solid var(--border-soft);padding:12px 0}
+.lg-comments{display:grid;gap:9px;margin-top:14px;scroll-margin-top:84px}
+.lg-comment{background:var(--card-elev);border:1px solid var(--border);border-radius:12px;padding:10px 12px 8px;margin-left:26px}
+.lg-comment .lg-topic-name{font-size:14px}
+.lg-comment .lg-topic-role,.lg-comment .lg-topic-time{font-size:12px}
+.lg-comment .lg-topic-body{font-size:14px;margin:4px 0 2px 40px}
+.lg-comment .lg-actions{border-top:0;padding-top:4px;margin:2px 0 0 40px}
+.lg-comment .lg-act{min-height:32px;padding:5px 11px;font-size:13px}
+.lg-comment-empty{margin-left:26px}
+@media(max-width:600px){.lg-comment{margin-left:14px}.lg-comment .lg-topic-body{margin-left:37px}.lg-comment .lg-actions{margin-left:37px}.lg-comment-empty{margin-left:14px}}
 .lg-back{margin:2px 0 10px}
 .lg-back a{font-weight:700;text-decoration:none}
 .lg-pref-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--border-soft);margin:0}
@@ -12244,7 +12260,7 @@ def _lg_topic_card(db, d, viewer, from_lounge_id, lounges_by_id, full=False):
             f'<form method="post" action="/lounge/topic/{d["id"]}/like" class="lg-act-form">'
             f'<input type="hidden" name="back" value="{back}">'
             f'<button type="submit" class="{like_cls}" title="Like">♥ {d["like_count"]}</button></form>'
-            f'<a class="lg-act" href="{topic_url}">💬 {d["comment_count"]}</a>'
+            f'<a class="lg-act" href="{topic_url}#lgComments">💬 {d["comment_count"]}</a>'
             f'<form method="post" action="/lounge/topic/{d["id"]}/bookmark" class="lg-act-form">'
             f'<input type="hidden" name="back" value="{back}">'
             f'<button type="submit" class="{save_cls}" title="Bookmark">🔖</button></form>')
@@ -12262,7 +12278,7 @@ def _lg_topic_card(db, d, viewer, from_lounge_id, lounges_by_id, full=False):
     else:
         actions = (
             f'<a class="lg-act" href="/register">♥ {d["like_count"]}</a>'
-            f'<a class="lg-act" href="{topic_url}">💬 {d["comment_count"]}</a>'
+            f'<a class="lg-act" href="{topic_url}#lgComments">💬 {d["comment_count"]}</a>'
             f'<a class="lg-act" href="/register">🔖</a>')
     body_html = esc(d["body"])
     if not full and len(body_html) > 600:
@@ -12629,7 +12645,11 @@ LG_SWAP_JS = """
         var m = path.match(/\\/lounge\\/(\\d+)/);
         syncCreateForm(m ? m[1] : null);
         currentPath = path;
+        var layout = document.querySelector('.lg-layout');
+        if(layout && m) layout.classList.add('lg-open');
         if(push) history.pushState({lounge:path}, '', url);
+        if(m && window.matchMedia && window.matchMedia('(max-width:1020px)').matches)
+          window.scrollTo(0, 0);
       })
       .catch(function(){ window.location.href = url; });
   }
@@ -12646,6 +12666,33 @@ LG_SWAP_JS = """
     if(e.state && e.state.lounge) swapTo(e.state.lounge, false);
     else window.location.reload();
   });
+})();
+</script>"""
+
+LG_SCROLL_JS = """
+<script>
+/* Lounge feed scroll memory: opening a discussion saves the feed scroll
+   position for this exact lounge view; when the lounge page loads again
+   (the topic's "Back to <lounge>" link does a fresh page load) the saved
+   position is restored once instead of landing at the top. A manual
+   scroll (wheel / touch) cancels the restore. */
+(function(){
+  if(!window.sessionStorage) return;
+  function key(){ return 'lgfeed:' + location.pathname + location.search; }
+  document.addEventListener('click', function(e){
+    var a = (e.target && e.target.closest) ? e.target.closest('a[href*="/lounge/topic/"]') : null;
+    if(a){ try{ sessionStorage.setItem(key(), String(window.scrollY || 0)); }catch(err){} }
+  }, true);
+  var y = null;
+  try{ y = sessionStorage.getItem(key()); if(y !== null) sessionStorage.removeItem(key()); }catch(err){}
+  if(y === null) return;
+  var target = parseInt(y, 10) || 0, cancelled = false;
+  function cancel(){ cancelled = true; }
+  window.addEventListener('wheel', cancel, {once:true, passive:true});
+  window.addEventListener('touchmove', cancel, {once:true, passive:true});
+  function apply(){ if(!cancelled) window.scrollTo(0, target); }
+  apply();
+  window.addEventListener('load', apply);
 })();
 </script>"""
 
@@ -12684,7 +12731,8 @@ def _lounge_page(user, lounge_id=None, sort="latest", q="", overlay=None,
         selected = topics[0] if topics else lounges[0]
     selector = _lg_selector_html(db, user, selected["id"] if selected else None)
     if selected:
-        main = _lg_header_html(db, selected, user, sort, q)
+        main = '<p class="lg-all-link"><a href="/lounge">← All lounges</a></p>'
+        main += _lg_header_html(db, selected, user, sort, q)
         feed = _lg_feed(db, selected, user, sort, q)
         if feed:
             main += "".join(_lg_topic_card(db, d, user, selected["id"],
@@ -12709,10 +12757,12 @@ def _lounge_page(user, lounge_id=None, sort="latest", q="", overlay=None,
             empty = "No lounges yet — check back soon."
         main = f'<div class="card lg-empty">{empty}</div>'
     rails = _lg_rails_html(db, user) if user else ""
-    body = (f'<div class="lg-layout"><aside class="lg-rail-left">{selector}</aside>'
+    open_cls = " lg-open" if lounge_id is not None else ""
+    body = (f'<div class="lg-layout{open_cls}"><aside class="lg-rail-left">{selector}</aside>'
             f'<div class="lg-main">{main}</div>'
             f'<aside class="lg-rail-right">{rails}</aside></div>')
     body += LG_SWAP_JS
+    body += LG_SCROLL_JS
     if user:
         body += _lg_overlays_html(db, selected, form, err, overlay)
         return page("Crew Lounge", user, body, flash=flash)
@@ -12815,7 +12865,7 @@ def lounge_topic(discussion_id):
             c_actions = f'<a class="lg-act" href="/register">♥ {cd["like_count"]}</a>'
         comment_html.append(
             f'<div class="lg-comment"><div class="lg-topic-head">'
-            f'{_avatar_html(cd["user_id"], 32)}'
+            f'{_avatar_html(cd["user_id"], 30)}'
             f'<div class="lg-topic-who"><div class="lg-topic-name">{esc(cd["author_name"])}</div>'
             f'<div class="lg-topic-role">{esc(_lg_author_line(cd))}</div></div>'
             f'<div class="lg-topic-time">{_lg_ago(cd["created_at"])}</div></div>'
@@ -12837,9 +12887,9 @@ def lounge_topic(discussion_id):
     body = (f'<p class="lg-back"><a href="{back_href}">← Back to {back_label}</a></p>'
             + _lg_topic_card(db, d, user, viewing["id"] if viewing else d["lounge_id"],
                              lounges_by_id, full=True)
-            + '<div class="card"><h3>Comments</h3>'
+            + '<div class="lg-comments" id="lgComments">'
             + ("".join(comment_html) if comment_html
-               else '<p class="muted">No comments yet — be the first to reply.</p>')
+               else '<p class="muted lg-comment-empty">No comments yet — be the first to reply.</p>')
             + '</div>' + composer)
     if user:
         return page("Crew Lounge", user, body)
