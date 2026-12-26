@@ -2148,8 +2148,9 @@ html.light{
 }
 :focus-visible{outline:3px solid var(--primary);outline-offset:2px}
 .bf-backrow{margin:12px 0 2px}
-.bf-backbtn{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:7px 14px;border-radius:999px;border:1px solid var(--border);background:var(--card);color:var(--text);font-weight:600;font-size:14px;text-decoration:none}
-.bf-backbtn:hover{background:var(--card-hover)}
+.bf-backrow .bf-backbtn{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:7px 14px;border-radius:999px;border:1px solid var(--border);background:var(--card);color:var(--text);font-weight:600;font-size:14px;text-decoration:none}
+.bf-backrow .bf-backbtn:hover{background:var(--card-hover)}
+@media (max-width:1020px){.wrap:has(.lg-open) .bf-backrow{display:none}}
 html{-webkit-text-size-adjust:100%;overflow-x:hidden;overflow-x:clip;background:var(--bg)}
 html.light{background:#F4F7FB}
 body{font-family:'Manrope',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:var(--bg);color:var(--text);overflow-x:hidden;overflow-x:clip;-webkit-tap-highlight-color:transparent}
@@ -3396,12 +3397,15 @@ def _menu_html(user, title):
 # page's "All lounges", the message threads' chevron (mc-back), the admin
 # user page's "Back to admin", the group members page's "Back to the
 # conversation", the auth utility pages' "Back to log in", and the public
-# info pages' _PUBLIC_BACK when signed out.
+# info pages' _PUBLIC_BACK when signed out. The lounge is the one
+# two-state case: its pages carry the standard button too, but the CSS
+# hides it on phone widths while a lounge is open (.lg-open), where the
+# "All lounges" link is the back control instead.
 BACK_BTN_HTML = ('<div class="bf-backrow"><a class="bf-backbtn" href="/" '
                  'onclick="if(document.referrer.indexOf(location.origin)===0'
                  '&&window.history.length>1){window.history.back();return false;}">'
                  '&larr; Back</a></div>')
-_OWN_BACK_MARKERS = ("lg-back", "mc-back", "← Back", "← All lounges",
+_OWN_BACK_MARKERS = ("lg-back", "mc-back", "← Back",
                      "Back to log in", "&larr; Back")
 
 
