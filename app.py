@@ -398,54 +398,97 @@ SQLITE_SCHEMA = """
         cta TEXT,
         ua TEXT
     );
-    CREATE TABLE IF NOT EXISTS lounge_posts (
+    DROP TABLE IF EXISTS lounge_poll_votes;
+    DROP TABLE IF EXISTS lounge_poll_options;
+    DROP TABLE IF EXISTS lounge_polls;
+    DROP TABLE IF EXISTS lounge_meetup_rsvps;
+    DROP TABLE IF EXISTS lounge_topic_follows;
+    DROP TABLE IF EXISTS lounge_post_reports;
+    DROP TABLE IF EXISTS lounge_posts;
+    CREATE TABLE IF NOT EXISTS lounges (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL REFERENCES users(id),
-        topic TEXT NOT NULL,
-        body TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'topic',
+        name TEXT NOT NULL,
+        description TEXT,
+        icon TEXT NOT NULL DEFAULT '',
+        airport_code TEXT,
+        airport_name TEXT,
+        airport_city TEXT,
+        airport_state TEXT,
+        created_by INTEGER REFERENCES users(id),
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
-    CREATE INDEX IF NOT EXISTS idx_lounge_posts_created ON lounge_posts(created_at DESC, id DESC);
-    CREATE INDEX IF NOT EXISTS idx_lounge_posts_topic ON lounge_posts(topic);
-    CREATE TABLE IF NOT EXISTS lounge_post_reports (
+    CREATE TABLE IF NOT EXISTS lounge_discussions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        post_id INTEGER NOT NULL REFERENCES lounge_posts(id),
+        lounge_id INTEGER NOT NULL REFERENCES lounges(id),
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        category TEXT NOT NULL,
+        airport_code TEXT,
+        hidden INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_lounge_discussions_lounge ON lounge_discussions(lounge_id, created_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_lounge_discussions_airport ON lounge_discussions(airport_code);
+    CREATE TABLE IF NOT EXISTS lounge_comments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        discussion_id INTEGER NOT NULL REFERENCES lounge_discussions(id),
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        body TEXT NOT NULL,
+        hidden INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_lounge_comments_discussion ON lounge_comments(discussion_id, id);
+    CREATE TABLE IF NOT EXISTS lounge_photos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        discussion_id INTEGER NOT NULL REFERENCES lounge_discussions(id),
+        data TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS lounge_likes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        target_type TEXT NOT NULL,
+        target_id INTEGER NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(user_id, target_type, target_id)
+    );
+    CREATE TABLE IF NOT EXISTS lounge_bookmarks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        discussion_id INTEGER NOT NULL REFERENCES lounge_discussions(id),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(user_id, discussion_id)
+    );
+    CREATE TABLE IF NOT EXISTS lounge_follows (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        lounge_id INTEGER NOT NULL REFERENCES lounges(id),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(user_id, lounge_id)
+    );
+    CREATE TABLE IF NOT EXISTS lounge_discussion_follows (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        discussion_id INTEGER NOT NULL REFERENCES lounge_discussions(id),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(user_id, discussion_id)
+    );
+    CREATE TABLE IF NOT EXISTS lounge_reports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        target_type TEXT NOT NULL,
+        target_id INTEGER NOT NULL,
         reporter_id INTEGER NOT NULL REFERENCES users(id),
         reason TEXT,
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
-        UNIQUE(post_id, reporter_id)
+        UNIQUE(target_type, target_id, reporter_id)
     );
-    CREATE TABLE IF NOT EXISTS lounge_topic_follows (
+    CREATE TABLE IF NOT EXISTS lounge_notif_prefs (
         user_id INTEGER NOT NULL REFERENCES users(id),
-        topic TEXT NOT NULL,
-        created_at TEXT NOT NULL DEFAULT (datetime('now')),
-        UNIQUE(user_id, topic)
-    );
-    CREATE TABLE IF NOT EXISTS lounge_meetup_rsvps (
-        airport_code TEXT NOT NULL,
-        meetup_date TEXT NOT NULL,
-        user_id INTEGER NOT NULL REFERENCES users(id),
-        created_at TEXT NOT NULL DEFAULT (datetime('now')),
-        UNIQUE(airport_code, meetup_date, user_id)
-    );
-    CREATE TABLE IF NOT EXISTS lounge_polls (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        question TEXT NOT NULL,
-        active INTEGER NOT NULL DEFAULT 1,
-        created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-    CREATE TABLE IF NOT EXISTS lounge_poll_options (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        poll_id INTEGER NOT NULL REFERENCES lounge_polls(id),
-        label TEXT NOT NULL,
-        sort INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE IF NOT EXISTS lounge_poll_votes (
-        poll_id INTEGER NOT NULL REFERENCES lounge_polls(id),
-        user_id INTEGER NOT NULL REFERENCES users(id),
-        option_id INTEGER NOT NULL REFERENCES lounge_poll_options(id),
-        created_at TEXT NOT NULL DEFAULT (datetime('now')),
-        UNIQUE(poll_id, user_id)
+        pref_key TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        UNIQUE(user_id, pref_key)
     );
 """
 
@@ -639,54 +682,97 @@ POSTGRES_SCHEMA = """
         cta TEXT,
         ua TEXT
     );
-    CREATE TABLE IF NOT EXISTS lounge_posts (
+    DROP TABLE IF EXISTS lounge_poll_votes;
+    DROP TABLE IF EXISTS lounge_poll_options;
+    DROP TABLE IF EXISTS lounge_polls;
+    DROP TABLE IF EXISTS lounge_meetup_rsvps;
+    DROP TABLE IF EXISTS lounge_topic_follows;
+    DROP TABLE IF EXISTS lounge_post_reports;
+    DROP TABLE IF EXISTS lounge_posts;
+    CREATE TABLE IF NOT EXISTS lounges (
         id SERIAL PRIMARY KEY,
-        user_id INTEGER NOT NULL REFERENCES users(id),
-        topic TEXT NOT NULL,
-        body TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'topic',
+        name TEXT NOT NULL,
+        description TEXT,
+        icon TEXT NOT NULL DEFAULT '',
+        airport_code TEXT,
+        airport_name TEXT,
+        airport_city TEXT,
+        airport_state TEXT,
+        created_by INTEGER REFERENCES users(id),
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
-    CREATE INDEX IF NOT EXISTS idx_lounge_posts_created ON lounge_posts(created_at DESC, id DESC);
-    CREATE INDEX IF NOT EXISTS idx_lounge_posts_topic ON lounge_posts(topic);
-    CREATE TABLE IF NOT EXISTS lounge_post_reports (
+    CREATE TABLE IF NOT EXISTS lounge_discussions (
         id SERIAL PRIMARY KEY,
-        post_id INTEGER NOT NULL REFERENCES lounge_posts(id),
+        lounge_id INTEGER NOT NULL REFERENCES lounges(id),
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        category TEXT NOT NULL,
+        airport_code TEXT,
+        hidden INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_lounge_discussions_lounge ON lounge_discussions(lounge_id, created_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_lounge_discussions_airport ON lounge_discussions(airport_code);
+    CREATE TABLE IF NOT EXISTS lounge_comments (
+        id SERIAL PRIMARY KEY,
+        discussion_id INTEGER NOT NULL REFERENCES lounge_discussions(id),
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        body TEXT NOT NULL,
+        hidden INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_lounge_comments_discussion ON lounge_comments(discussion_id, id);
+    CREATE TABLE IF NOT EXISTS lounge_photos (
+        id SERIAL PRIMARY KEY,
+        discussion_id INTEGER NOT NULL REFERENCES lounge_discussions(id),
+        data TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS lounge_likes (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        target_type TEXT NOT NULL,
+        target_id INTEGER NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        UNIQUE(user_id, target_type, target_id)
+    );
+    CREATE TABLE IF NOT EXISTS lounge_bookmarks (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        discussion_id INTEGER NOT NULL REFERENCES lounge_discussions(id),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        UNIQUE(user_id, discussion_id)
+    );
+    CREATE TABLE IF NOT EXISTS lounge_follows (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        lounge_id INTEGER NOT NULL REFERENCES lounges(id),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        UNIQUE(user_id, lounge_id)
+    );
+    CREATE TABLE IF NOT EXISTS lounge_discussion_follows (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        discussion_id INTEGER NOT NULL REFERENCES lounge_discussions(id),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        UNIQUE(user_id, discussion_id)
+    );
+    CREATE TABLE IF NOT EXISTS lounge_reports (
+        id SERIAL PRIMARY KEY,
+        target_type TEXT NOT NULL,
+        target_id INTEGER NOT NULL,
         reporter_id INTEGER NOT NULL REFERENCES users(id),
         reason TEXT,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        UNIQUE(post_id, reporter_id)
+        UNIQUE(target_type, target_id, reporter_id)
     );
-    CREATE TABLE IF NOT EXISTS lounge_topic_follows (
+    CREATE TABLE IF NOT EXISTS lounge_notif_prefs (
         user_id INTEGER NOT NULL REFERENCES users(id),
-        topic TEXT NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        UNIQUE(user_id, topic)
-    );
-    CREATE TABLE IF NOT EXISTS lounge_meetup_rsvps (
-        airport_code TEXT NOT NULL,
-        meetup_date TEXT NOT NULL,
-        user_id INTEGER NOT NULL REFERENCES users(id),
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        UNIQUE(airport_code, meetup_date, user_id)
-    );
-    CREATE TABLE IF NOT EXISTS lounge_polls (
-        id SERIAL PRIMARY KEY,
-        question TEXT NOT NULL,
-        active INTEGER NOT NULL DEFAULT 1,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-    );
-    CREATE TABLE IF NOT EXISTS lounge_poll_options (
-        id SERIAL PRIMARY KEY,
-        poll_id INTEGER NOT NULL REFERENCES lounge_polls(id),
-        label TEXT NOT NULL,
-        sort INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE IF NOT EXISTS lounge_poll_votes (
-        poll_id INTEGER NOT NULL REFERENCES lounge_polls(id),
-        user_id INTEGER NOT NULL REFERENCES users(id),
-        option_id INTEGER NOT NULL REFERENCES lounge_poll_options(id),
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        UNIQUE(poll_id, user_id)
+        pref_key TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        UNIQUE(user_id, pref_key)
     );
 """
 
@@ -2508,6 +2594,121 @@ html.light .loc-card .rev-row{background:rgba(255,255,255,.16);border-color:rgba
 html.light .rev-chev{color:#f5c542}
 html.light .loc-card .rev-row.done{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.18);color:#dbeafe}
 html.light .rev-done{color:#8fe388}
+
+/* Crew Lounge (2026-12-25 redesign) */
+.lg-layout{display:grid;grid-template-columns:300px minmax(0,1fr) 300px;gap:14px;align-items:start}
+.lg-rail-left,.lg-rail-right{display:flex;flex-direction:column;min-width:0}
+.lg-rail-left .card,.lg-rail-right .card{margin-top:0}
+.lg-rail-right{gap:14px}
+.lg-rail-right .card{margin:0}
+.lg-main{min-width:0}
+.lg-main .card:first-child{margin-top:0}
+@media(max-width:1020px){.lg-layout{grid-template-columns:minmax(0,1fr)}}
+.lg-group-title{font-size:.98rem;font-weight:600;letter-spacing:.08em;margin:4px 0 10px;color:#fff;font-family:'Poppins','Manrope',system-ui,sans-serif}
+.lg-lounge-row{display:flex;align-items:center;gap:6px;border-radius:14px;padding:6px}
+.lg-lounge-row.on{background:rgba(79,195,255,.12);outline:1px solid rgba(140,200,255,.25)}
+.lg-lounge-link{flex:1;display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit;min-width:0;padding:4px 2px}
+.lg-badge{flex:0 0 auto;width:44px;height:44px;border-radius:12px;border:1px solid rgba(140,200,255,.25);background:rgba(79,195,255,.08);display:inline-flex;align-items:center;justify-content:center;font-size:21px;box-sizing:border-box}
+.lg-badge-code{font-size:12.5px;font-weight:800;letter-spacing:.03em;font-family:'Poppins',sans-serif}
+.lg-badge-big{width:58px;height:58px;font-size:28px;border-radius:16px}
+.lg-badge-big.lg-badge-code{font-size:15px}
+.lg-lounge-meta{display:flex;flex-direction:column;min-width:0}
+.lg-lounge-name{font-weight:700;font-size:15.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lg-lounge-sub{color:#9db8d2;font-size:13px}
+.lg-star-form{margin:0;display:inline-flex}
+.lg-star{background:none;border:0;width:auto;min-height:0;padding:6px;font-size:21px;line-height:1;color:#8fa9c4;cursor:pointer;text-decoration:none}
+.lg-star.on{color:#f5c542}
+.lg-add-row{display:block;border:1.5px dashed rgba(140,200,255,.35);border-radius:14px;padding:13px 14px;margin:10px 0 14px;color:#f2f8ff;font-weight:700;text-decoration:none}
+.lg-help{color:#9db8d2;font-size:13.5px;line-height:1.45;margin:6px 0 0}
+.lg-head-top{display:flex;gap:14px;align-items:center}
+.lg-head-titles h1{font-size:24px;margin:0}
+.lg-head-sub{color:#9db8d2;font-size:14px;margin-top:2px}
+.lg-stats{display:flex;gap:26px;margin:16px 0 6px;flex-wrap:wrap}
+.lg-stat-n{font-size:21px;font-weight:800;font-family:'Poppins',sans-serif}
+.lg-stat-l{color:#9db8d2;font-size:13px}
+.lg-head-actions{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0 4px;align-items:center}
+.lg-primary{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff;border:0;border-radius:12px;padding:12px 18px;font-weight:700;font-size:15px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box;width:auto}
+.lg-ghost{background:transparent;border:1px solid rgba(140,200,255,.4);color:#f2f8ff;border-radius:12px;padding:11px 16px;font-weight:600;font-size:15px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box;width:auto}
+.lg-follow-form{margin:0}
+.lg-head-tools{border-top:1px solid rgba(140,200,255,.18);margin-top:14px;padding-top:14px}
+.lg-search input{margin:0}
+.lg-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.lg-tab{padding:8px 14px;border-radius:999px;border:1px solid rgba(140,200,255,.3);color:#dbeafe;text-decoration:none;font-weight:600;font-size:14px}
+.lg-tab.on{background:linear-gradient(135deg,#56c2ff 0%,#0086E8 55%,#0057b8 100%);color:#fff;border-color:transparent}
+.lg-topic-head{display:flex;align-items:flex-start;gap:4px}
+.lg-topic-who{flex:1;min-width:0}
+.lg-topic-name{font-weight:700;font-size:15.5px}
+.lg-topic-role{color:#9db8d2;font-size:13px}
+.lg-topic-time{color:#9db8d2;font-size:13px;white-space:nowrap}
+.lg-topic-title{margin:10px 0 6px;font-size:19px}
+.lg-topic-title a{color:inherit;text-decoration:none}
+.lg-topic-body{margin:0 0 10px;line-height:1.5;white-space:pre-wrap;overflow-wrap:break-word}
+.lg-photo{width:100%;border-radius:14px;margin:4px 0 10px}
+.lg-chips{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.lg-chip{background:rgba(79,195,255,.12);border:1px solid rgba(140,200,255,.25);border-radius:999px;padding:4px 11px;font-size:13px;font-weight:600}
+.lg-chip-air{background:rgba(0,134,232,.25)}
+.lg-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;border-top:1px solid rgba(140,200,255,.15);padding-top:10px;margin-top:6px}
+.lg-act-form{margin:0;display:inline-flex}
+.lg-act{background:rgba(79,195,255,.08);border:1px solid rgba(140,200,255,.25);color:#dbeafe;border-radius:999px;padding:7px 13px;font-size:14px;font-weight:600;cursor:pointer;text-decoration:none;width:auto;min-height:36px;display:inline-flex;align-items:center;box-sizing:border-box}
+.lg-act.on{background:rgba(245,197,66,.18);border-color:rgba(245,197,66,.55);color:#f5c542}
+.lg-report-link{margin-left:auto}
+.lg-comment{border-top:1px solid rgba(140,200,255,.15);padding:12px 0}
+.lg-back{margin:2px 0 10px}
+.lg-back a{font-weight:700;text-decoration:none}
+.lg-pref-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid rgba(140,200,255,.15);margin:0}
+.lg-pref-row input[type=checkbox]{width:22px;height:22px;margin:0;flex:0 0 auto;padding:0}
+.lg-rail-card h3{margin-top:0}
+.lg-mod-row{display:flex;align-items:center;gap:10px}
+.lg-mod-count{background:#dc2626;color:#fff;font-weight:800;border-radius:999px;min-width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;padding:0 7px;box-sizing:border-box}
+.lg-mod-btn{margin-top:12px;width:100%}
+.lg-mod-item{border-top:1px solid rgba(140,200,255,.15);padding:12px 0}
+.lg-mod-item-head{display:flex;gap:10px;align-items:center}
+.lg-overlay{position:fixed;inset:0;background:rgba(2,10,24,.66);display:none;align-items:flex-end;justify-content:center;z-index:90}
+.lg-overlay.open{display:flex}
+.lg-sheet{background:#08294e;border:1px solid rgba(140,200,255,.25);border-radius:20px 20px 0 0;width:100%;max-width:560px;max-height:92dvh;overflow-y:auto;padding:20px;box-sizing:border-box}
+@media(min-width:700px){.lg-overlay{align-items:center;padding:20px;box-sizing:border-box}.lg-sheet{border-radius:20px}}
+.lg-sheet h2{margin:0 0 4px}
+.lg-sheet-sub{color:#9db8d2;margin:0 0 12px}
+.lg-sheet label{font-weight:600;font-size:14px}
+.lg-sheet-btns{display:flex;gap:10px;margin-top:6px}
+.lg-sheet-btns .lg-primary{flex:1}
+.lg-sheet-btns .lg-ghost{flex:0 0 auto}
+.lg-icon-pick{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 12px}
+.lg-icon-btn{width:44px;height:44px;min-height:44px;border-radius:12px;border:1px solid rgba(140,200,255,.3);background:rgba(79,195,255,.08);font-size:20px;cursor:pointer;padding:0}
+.lg-icon-btn.on{border-color:#f5c542;background:rgba(245,197,66,.15)}
+.lg-no-icon{width:auto;padding:0 12px;font-size:13.5px;font-weight:700;color:#f2f8ff}
+.lg-file-pick{display:block;border:1.5px dashed rgba(140,200,255,.35);border-radius:12px;padding:13px 14px;text-align:center;cursor:pointer;margin:6px 0 12px;font-weight:600}
+.lg-airport-suggest{display:flex;flex-direction:column;gap:6px;margin:-6px 0 8px}
+.lg-suggest-row{background:rgba(79,195,255,.1);border:1px solid rgba(140,200,255,.3);color:#f2f8ff;border-radius:10px;padding:10px 12px;text-align:left;font-size:14.5px;cursor:pointer;width:100%;min-height:44px}
+.lg-airport-match{color:#8fe388;font-size:14px;margin:-4px 0 10px;font-weight:600}
+.lg-airport-err{color:#fda4af;font-size:14px;margin:-4px 0 10px;display:none}
+.lg-form-err{margin-bottom:10px}
+.lg-empty{color:#9db8d2;text-align:center;padding:28px 16px}
+.lg-visitor-bar{position:fixed;left:0;right:0;bottom:0;z-index:80;background:rgba(4,24,46,.97);border-top:1px solid rgba(140,200,255,.3);padding:12px 16px calc(12px + env(safe-area-inset-bottom));display:flex;gap:14px;align-items:center;justify-content:space-between;box-sizing:border-box}
+.lg-visitor-bar p{margin:0;font-size:14px;line-height:1.4;max-width:640px}
+.lg-visitor-bar .lg-primary{flex:0 0 auto}
+html.light .lg-group-title{color:#0c2531}
+html.light .lg-lounge-sub,html.light .lg-help,html.light .lg-head-sub,html.light .lg-stat-l,html.light .lg-topic-role,html.light .lg-topic-time,html.light .lg-sheet-sub,html.light .lg-empty{color:#5b7186}
+html.light .lg-lounge-row.on{background:#eaf3fb;outline-color:#bfdcf5}
+html.light .lg-badge{background:#eef4fa;border-color:#cbd5e1}
+html.light .lg-add-row{border-color:#94a3b8;color:#0c2531}
+html.light .lg-ghost{border-color:#94a3b8;color:#0c2531}
+html.light .lg-tab{color:#0c2531;border-color:#94a3b8}
+html.light .lg-tab.on{color:#fff}
+html.light .lg-chip{background:#eef4fa;border-color:#cbd5e1}
+html.light .lg-chip-air{background:#dbeafe}
+html.light .lg-act{background:#eef4fa;border-color:#cbd5e1;color:#0c2531}
+html.light .lg-act.on{background:#fef3c7;border-color:#f5c542;color:#92400e}
+html.light .lg-sheet{background:#fff}
+html.light .lg-no-icon{color:#0c2531}
+html.light .lg-suggest-row{background:#eef4fa;color:#0c2531;border-color:#cbd5e1}
+html.light .lg-file-pick{border-color:#94a3b8}
+html.light .lg-visitor-bar{background:rgba(255,255,255,.97);border-top-color:#cbd5e1;color:#0c2531}
+html.light .lg-head-tools,html.light .lg-actions,html.light .lg-comment,html.light .lg-mod-item,html.light .lg-pref-row{border-color:#e2e8f0}
+html.light .lg-star{color:#94a3b8}
+html.light .lg-star.on{color:#d97706}
+html.light .lg-airport-match{color:#15803d}
+html.light .lg-airport-err{color:#be123c}
 """
 
 # Auto-fills the city when an airport code is typed on the Check-In form.
@@ -3081,11 +3282,13 @@ def _menu_html(user, title):
         ("messages", "💬", "Messages", url_for("messages"), unread),
         ("profile", "👤", "My Profile", url_for("profile"), 0),
         ("myreviews", "⭐", "My Reviews", url_for("my_reviews"), 0),
+        ("lounge", "🛋️", "Crew Lounge", url_for("lounge_home"), 0),
     ]
     active = {"Home": "home", "Check-In": "checkin", "Hotels": "hotels",
               "Restaurants": "restaurants", "Attractions": "attractions",
               "Friends": "friends", "Messages": "messages",
-              "My Profile": "profile", "My Reviews": "myreviews"}.get(title, "")
+              "My Profile": "profile", "My Reviews": "myreviews",
+              "Crew Lounge": "lounge"}.get(title, "")
     tiles = "".join(
         f'<a class="menu-tile{" on" if key == active else ""}" href="{href}">'
         f'<span class="mi">{icon}</span>{label}'
@@ -3100,9 +3303,9 @@ def _menu_html(user, title):
 def page(title, user, body, flash=None, error=None, chat=False):
     msg = f'<div class="flash">{flash}</div>' if flash else ""
     err = f'<div class="error">{error}</div>' if error else ""
-    chrome, after, wrap_cls = "", "", "wrap"
+    chrome, after = "", ""
+    wrap_cls = "wrap wrap-wide" if title in ("Home", "Messages", "Crew Lounge") else "wrap"
     if user:
-        wrap_cls = "wrap wrap-wide" if title in ("Home", "Messages") else "wrap"
         if chat:
             wrap_cls += " wrap-chat"
         sound_btn = ('<button id="sound_toggle" class="icon-btn" onclick="pccToggleSound(this)" title="Check-in and message sounds">🔔</button>')
@@ -5492,12 +5695,22 @@ def profile():
         db.execute("DELETE FROM reports WHERE review_id IN (SELECT id FROM reviews WHERE user_id=?)", (uid,))
         db.execute("DELETE FROM reports WHERE reporter_id=?", (uid,))
         db.execute("DELETE FROM reviews WHERE user_id=?", (uid,))
-        db.execute("DELETE FROM lounge_post_reports WHERE post_id IN (SELECT id FROM lounge_posts WHERE user_id=?)", (uid,))
-        db.execute("DELETE FROM lounge_post_reports WHERE reporter_id=?", (uid,))
-        db.execute("DELETE FROM lounge_posts WHERE user_id=?", (uid,))
-        db.execute("DELETE FROM lounge_poll_votes WHERE user_id=?", (uid,))
-        db.execute("DELETE FROM lounge_topic_follows WHERE user_id=?", (uid,))
-        db.execute("DELETE FROM lounge_meetup_rsvps WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM lounge_photos WHERE discussion_id IN (SELECT id FROM lounge_discussions WHERE user_id=?)", (uid,))
+        db.execute("DELETE FROM lounge_reports WHERE target_type='discussion' AND target_id IN (SELECT id FROM lounge_discussions WHERE user_id=?)", (uid,))
+        db.execute("DELETE FROM lounge_reports WHERE target_type='comment' AND target_id IN (SELECT id FROM lounge_comments WHERE user_id=?)", (uid,))
+        db.execute("DELETE FROM lounge_reports WHERE reporter_id=?", (uid,))
+        db.execute("DELETE FROM lounge_comments WHERE discussion_id IN (SELECT id FROM lounge_discussions WHERE user_id=?)", (uid,))
+        db.execute("DELETE FROM lounge_comments WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM lounge_likes WHERE target_type='discussion' AND target_id IN (SELECT id FROM lounge_discussions WHERE user_id=?)", (uid,))
+        db.execute("DELETE FROM lounge_likes WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM lounge_bookmarks WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM lounge_bookmarks WHERE discussion_id IN (SELECT id FROM lounge_discussions WHERE user_id=?)", (uid,))
+        db.execute("DELETE FROM lounge_discussion_follows WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM lounge_discussion_follows WHERE discussion_id IN (SELECT id FROM lounge_discussions WHERE user_id=?)", (uid,))
+        db.execute("DELETE FROM lounge_discussions WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM lounge_follows WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM lounge_notif_prefs WHERE user_id=?", (uid,))
+        db.execute("UPDATE lounges SET created_by=NULL WHERE created_by=?", (uid,))
         db.execute("DELETE FROM checkins WHERE user_id=?", (uid,))
         db.execute("DELETE FROM friends WHERE user_id=? OR friend_id=?", (uid, uid))
         db.execute("DELETE FROM friend_requests WHERE from_user_id=? OR to_user_id=?", (uid, uid))
@@ -6132,12 +6345,22 @@ def admin_remove_user(user_id):
     db.execute("DELETE FROM reports WHERE review_id IN (SELECT id FROM reviews WHERE user_id=?)", (uid,))
     db.execute("DELETE FROM reports WHERE reporter_id=?", (uid,))
     db.execute("DELETE FROM reviews WHERE user_id=?", (uid,))
-    db.execute("DELETE FROM lounge_post_reports WHERE post_id IN (SELECT id FROM lounge_posts WHERE user_id=?)", (uid,))
-    db.execute("DELETE FROM lounge_post_reports WHERE reporter_id=?", (uid,))
-    db.execute("DELETE FROM lounge_posts WHERE user_id=?", (uid,))
-    db.execute("DELETE FROM lounge_poll_votes WHERE user_id=?", (uid,))
-    db.execute("DELETE FROM lounge_topic_follows WHERE user_id=?", (uid,))
-    db.execute("DELETE FROM lounge_meetup_rsvps WHERE user_id=?", (uid,))
+    db.execute("DELETE FROM lounge_photos WHERE discussion_id IN (SELECT id FROM lounge_discussions WHERE user_id=?)", (uid,))
+    db.execute("DELETE FROM lounge_reports WHERE target_type='discussion' AND target_id IN (SELECT id FROM lounge_discussions WHERE user_id=?)", (uid,))
+    db.execute("DELETE FROM lounge_reports WHERE target_type='comment' AND target_id IN (SELECT id FROM lounge_comments WHERE user_id=?)", (uid,))
+    db.execute("DELETE FROM lounge_reports WHERE reporter_id=?", (uid,))
+    db.execute("DELETE FROM lounge_comments WHERE discussion_id IN (SELECT id FROM lounge_discussions WHERE user_id=?)", (uid,))
+    db.execute("DELETE FROM lounge_comments WHERE user_id=?", (uid,))
+    db.execute("DELETE FROM lounge_likes WHERE target_type='discussion' AND target_id IN (SELECT id FROM lounge_discussions WHERE user_id=?)", (uid,))
+    db.execute("DELETE FROM lounge_likes WHERE user_id=?", (uid,))
+    db.execute("DELETE FROM lounge_bookmarks WHERE user_id=?", (uid,))
+    db.execute("DELETE FROM lounge_bookmarks WHERE discussion_id IN (SELECT id FROM lounge_discussions WHERE user_id=?)", (uid,))
+    db.execute("DELETE FROM lounge_discussion_follows WHERE user_id=?", (uid,))
+    db.execute("DELETE FROM lounge_discussion_follows WHERE discussion_id IN (SELECT id FROM lounge_discussions WHERE user_id=?)", (uid,))
+    db.execute("DELETE FROM lounge_discussions WHERE user_id=?", (uid,))
+    db.execute("DELETE FROM lounge_follows WHERE user_id=?", (uid,))
+    db.execute("DELETE FROM lounge_notif_prefs WHERE user_id=?", (uid,))
+    db.execute("UPDATE lounges SET created_by=NULL WHERE created_by=?", (uid,))
     db.execute("DELETE FROM checkins WHERE user_id=?", (uid,))
     db.execute("DELETE FROM friends WHERE user_id=? OR friend_id=?", (uid, uid))
     db.execute("DELETE FROM friend_requests WHERE from_user_id=? OR to_user_id=?", (uid, uid))
@@ -11541,6 +11764,1323 @@ def offline():
                 '<div class="card"><h2>You are offline</h2>'
                 '<p class="muted">Check your connection and try again.</p>'
                 '<p><a href="/">Retry</a></p></div>')
+
+
+# ------------------------------------------------------------- Crew Lounge
+# Redesign (Bobby, 2026-12-25): topic lounges any member can create about
+# anything, plus airport lounges added by airport code. A discussion posted
+# in a Crew Lounge with an airport code also appears in that airport's
+# lounge whenever one exists. Open to all members (no premium gate) with a
+# public logged-out preview. Navigation is the wordmark + the Menu tile
+# only — no top pill nav, no bottom tab bar.
+
+LOUNGE_CATEGORIES = ["Restaurants", "Hotels", "FBOs", "Transportation",
+                     "Crew Meetups", "Things to Do", "Crew Discounts",
+                     "Aviation Careers", "General Aviation",
+                     "Questions and Advice"]
+LOUNGE_ICON_CHOICES = ["💬", "🧭", "🍜", "🌅", "✈️", "🎓",
+                       "💪", "🐾", "📚", "💼", "🎶", "☕"]
+LOUNGE_PREF_DEFS = [("replies", "Replies to my topics", 1),
+                    ("mentions", "When someone mentions me", 1),
+                    ("followed", "Updates on followed discussions", 1),
+                    ("lounges", "New posts in followed lounges", 0)]
+LOUNGE_SORTS = [("latest", "Latest"), ("popular", "Most popular"),
+                ("unanswered", "Unanswered"), ("following", "Following"),
+                ("saved", "Saved")]
+
+
+def _lg_get(row, key, default=None):
+    try:
+        v = row[key]
+    except (KeyError, IndexError, TypeError):
+        return default
+    return default if v is None else v
+
+
+def _lg_canon_airport(raw):
+    """Canonical airport code for the lounge, or None when the code is not
+    a real airport. Mirrors check-in: the code must be in the bundled
+    dataset; a 4-letter ICAO spelling of a 3-letter airport (KDTW, CYYZ,
+    EGLL) resolves to the 3-letter code when both spellings point at the
+    same airport."""
+    code = (raw or "").strip().upper()
+    if not code or code not in AIRPORT_COORDS:
+        return None
+    if len(code) == 4 and code[1:] in AIRPORT_COORDS:
+        a = AIRPORT_COORDS[code]
+        b = AIRPORT_COORDS[code[1:]]
+        if a[0] == b[0] and a[1] == b[1]:
+            return code[1:]
+    return code
+
+
+def _lg_airport_display(code):
+    """'DTW — Detroit Metropolitan Wayne County Airport · Detroit, MI'."""
+    if not code or code not in AIRPORT_COORDS:
+        return ""
+    _lat, _lon, city, name = AIRPORT_COORDS[code]
+    st = airport_state(code)
+    place = f"{city}, {st}" if st else city
+    return f"{code} — {name} · {place}"
+
+
+def _lg_ts(ts):
+    dt = _to_device_dt(ts)
+    return dt.timestamp() if dt else 0.0
+
+
+def _lg_ago(ts):
+    dt = _to_device_dt(ts)
+    if not dt:
+        return ""
+    now = datetime.now(_device_tz())
+    secs = (now - dt).total_seconds()
+    if secs < 60:
+        return "just now"
+    if secs < 3600:
+        return f"{int(secs // 60)}m ago"
+    if secs < 86400:
+        return f"{int(secs // 3600)}h ago"
+    if secs < 7 * 86400:
+        return f"{int(secs // 86400)}d ago"
+    return dt.strftime("%b ") + str(dt.day) + dt.strftime(", %Y")
+
+
+def _lg_lounge(db, lounge_id):
+    if not lounge_id:
+        return None
+    return db.execute("SELECT * FROM lounges WHERE id=?", (lounge_id,)).fetchone()
+
+
+def _lg_lounge_title(lounge):
+    if lounge["kind"] == "airport":
+        return f"{lounge['airport_code']} — {lounge['name']}"
+    return lounge["name"]
+
+
+def _lg_lounge_subtitle(lounge):
+    if lounge["kind"] == "airport":
+        place = lounge["airport_city"] or ""
+        if lounge["airport_state"]:
+            place = f"{place}, {lounge['airport_state']}" if place else lounge["airport_state"]
+        return f"{place} · An Airport Lounge — open to crew everywhere"
+    return f"{lounge['description'] or ''} · A Crew Lounge — open to crew everywhere"
+
+
+def _lg_badge_html(lounge, big=False):
+    cls = "lg-badge lg-badge-big" if big else "lg-badge"
+    if lounge["kind"] == "airport":
+        return f'<span class="{cls} lg-badge-code">{esc(lounge["airport_code"])}</span>'
+    if lounge["icon"]:
+        return f'<span class="{cls}">{esc(lounge["icon"])}</span>'
+    return ""
+
+
+def _lg_set_where(lounge):
+    """(WHERE fragment, params) over lounge_discussions aliased d for the
+    discussions that appear in this lounge: its own, plus — for an airport
+    lounge — every Crew Lounge discussion tagged with its airport code."""
+    if lounge["kind"] == "airport":
+        return ("(d.lounge_id = ? OR (d.airport_code = ? AND d.lounge_id IN "
+                "(SELECT id FROM lounges WHERE kind = 'topic')))",
+                (lounge["id"], lounge["airport_code"]))
+    return ("d.lounge_id = ?", (lounge["id"],))
+
+
+def _lg_stats(db, lounge):
+    where, params = _lg_set_where(lounge)
+    members = db.execute(
+        "SELECT COUNT(*) AS n FROM lounge_follows WHERE lounge_id=?",
+        (lounge["id"],)).fetchone()["n"]
+    disc = db.execute(
+        f"SELECT COUNT(*) AS n FROM lounge_discussions d "
+        f"WHERE d.hidden = 0 AND {where}", params).fetchone()["n"]
+    comm = db.execute(
+        "SELECT COUNT(*) AS n FROM lounge_comments c "
+        "JOIN lounge_discussions d ON d.id = c.discussion_id "
+        f"WHERE c.hidden = 0 AND d.hidden = 0 AND {where}", params).fetchone()["n"]
+    return {"members": members, "discussions": disc, "comments": comm}
+
+
+def _lg_pref(db, user_id, key):
+    row = db.execute(
+        "SELECT enabled FROM lounge_notif_prefs WHERE user_id=? AND pref_key=?",
+        (user_id, key)).fetchone()
+    if row:
+        return bool(row["enabled"])
+    return {k: bool(d) for k, _label, d in LOUNGE_PREF_DEFS}.get(key, False)
+
+
+def _lg_feed(db, lounge, viewer, sort, q):
+    """Discussions visible in this lounge, filtered/sorted for the feed."""
+    where, params = _lg_set_where(lounge)
+    rows = db.execute(
+        "SELECT d.id, d.lounge_id, d.user_id, d.title, d.body, d.category, "
+        "d.airport_code, d.created_at, u.name AS author_name, "
+        "u.position AS author_position, u.aircraft AS author_aircraft, "
+        "u.base AS author_base, "
+        "(SELECT COUNT(*) FROM lounge_comments c WHERE c.discussion_id = d.id "
+        "AND c.hidden = 0) AS comment_count, "
+        "(SELECT COUNT(*) FROM lounge_likes l WHERE l.target_type = 'discussion' "
+        "AND l.target_id = d.id) AS like_count, "
+        "(SELECT p.id FROM lounge_photos p WHERE p.discussion_id = d.id "
+        "ORDER BY p.id LIMIT 1) AS photo_id "
+        "FROM lounge_discussions d JOIN users u ON u.id = d.user_id "
+        f"WHERE d.hidden = 0 AND {where}", params).fetchall()
+    items = [{k: r[k] for k in r.keys()} for r in rows]
+    if q:
+        ql = q.casefold()
+        items = [d for d in items
+                 if ql in (d["title"] or "").casefold()
+                 or ql in (d["body"] or "").casefold()
+                 or ql in (d["author_name"] or "").casefold()]
+    if viewer:
+        liked = {r["target_id"] for r in db.execute(
+            "SELECT target_id FROM lounge_likes WHERE user_id=? "
+            "AND target_type = 'discussion'", (viewer["id"],)).fetchall()}
+        saved = {r["discussion_id"] for r in db.execute(
+            "SELECT discussion_id FROM lounge_bookmarks WHERE user_id=?",
+            (viewer["id"],)).fetchall()}
+        followed = {r["discussion_id"] for r in db.execute(
+            "SELECT discussion_id FROM lounge_discussion_follows "
+            "WHERE user_id=?", (viewer["id"],)).fetchall()}
+    else:
+        liked, saved, followed = set(), set(), set()
+    for d in items:
+        d["liked"] = d["id"] in liked
+        d["saved"] = d["id"] in saved
+        d["followed"] = d["id"] in followed
+    newest = lambda d: (-_lg_ts(d["created_at"]), -d["id"])
+    if sort == "popular":
+        items.sort(key=lambda d: (-(d["like_count"] + d["comment_count"]),
+                                  -_lg_ts(d["created_at"]), -d["id"]))
+    elif sort == "unanswered":
+        items = [d for d in items if d["comment_count"] == 0]
+        items.sort(key=newest)
+    elif sort == "following":
+        items = [d for d in items if d["followed"]]
+        items.sort(key=newest)
+    elif sort == "saved":
+        items = [d for d in items if d["saved"]]
+        items.sort(key=newest)
+    else:
+        items.sort(key=newest)
+    return items
+
+
+def _lg_author_line(d):
+    bits = [b for b in (_lg_get(d, "author_position"), _lg_get(d, "author_aircraft")) if b]
+    line = " · ".join(bits)
+    base = _lg_get(d, "author_base")
+    if base:
+        line = (line + " · " if line else "") + f"Based {base}"
+    return line
+
+
+def _lg_mentions(db, text):
+    ids = []
+    for uname in re.findall(r"@([A-Za-z0-9_.]{3,20})", text or ""):
+        row = db.execute("SELECT id FROM users WHERE username = ?",
+                         (uname.lower(),)).fetchone()
+        if row and row["id"] not in ids:
+            ids.append(row["id"])
+    return ids
+
+
+def _lg_notify_bg(items):
+    """Lounge notifications, site rule: push first, email only when no
+    push route accepts it. items are (user_id, push_body, url,
+    email_subject, email_body) with {name} filled in per recipient.
+    Runs in a background thread like _notify_message_bg."""
+    def _run():
+        with app.app_context():
+            for uid, push_body, url, subject, ebody in items:
+                try:
+                    db = get_db()
+                    u = db.execute("SELECT email, name FROM users WHERE id=?",
+                                   (uid,)).fetchone()
+                    if not u:
+                        continue
+                    if _send_push(uid, "BtwnFlghts", push_body, url):
+                        continue
+                    send_email(u["email"], subject,
+                               ebody.replace("{name}", u["name"] or ""))
+                except Exception:
+                    pass
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def _lg_notify_new_discussion(db, disc, lounge, author_name):
+    base = request.host_url.rstrip("/")
+    url = f"/lounge/topic/{disc['id']}"
+    recips = {}
+    for r in db.execute("SELECT user_id FROM lounge_follows WHERE lounge_id=?",
+                        (lounge["id"],)).fetchall():
+        if _lg_pref(db, r["user_id"], "lounges"):
+            recips[r["user_id"]] = True
+    if disc["airport_code"]:
+        al = db.execute("SELECT id FROM lounges WHERE kind = 'airport' "
+                        "AND airport_code = ?", (disc["airport_code"],)).fetchone()
+        if al and al["id"] != lounge["id"]:
+            for r in db.execute("SELECT user_id FROM lounge_follows "
+                                "WHERE lounge_id=?", (al["id"],)).fetchall():
+                if _lg_pref(db, r["user_id"], "lounges"):
+                    recips[r["user_id"]] = True
+    for uid in _lg_mentions(db, (disc["title"] or "") + " " + (disc["body"] or "")):
+        if _lg_pref(db, uid, "mentions"):
+            recips[uid] = True
+    recips.pop(disc["user_id"], None)
+    lname = _lg_lounge_title(lounge)
+    items = []
+    for uid in recips:
+        items.append((uid, f"New discussion in {lname}.", url,
+                      f"New discussion in {lname} on BtwnFlghts",
+                      f"Hi {{name}},\n\n{author_name} started a discussion in "
+                      f"{lname} on BtwnFlghts:\n\n\"{disc['title']}\"\n\n"
+                      f"Read it at {base}{url}\n\n"
+                      "Tip: turn on push notifications in the app (My Profile "
+                      "> Push notifications) to get Crew Lounge activity "
+                      "instantly - and stop these emails."))
+    if items:
+        _lg_notify_bg(items)
+
+
+def _lg_notify_new_comment(db, disc, comment_body, commenter_id, commenter_name):
+    base = request.host_url.rstrip("/")
+    url = f"/lounge/topic/{disc['id']}"
+    recips = {}
+    if _lg_pref(db, disc["user_id"], "replies"):
+        recips[disc["user_id"]] = True
+    for r in db.execute("SELECT user_id FROM lounge_discussion_follows "
+                        "WHERE discussion_id=?", (disc["id"],)).fetchall():
+        if _lg_pref(db, r["user_id"], "followed"):
+            recips[r["user_id"]] = True
+    for uid in _lg_mentions(db, comment_body):
+        if _lg_pref(db, uid, "mentions"):
+            recips[uid] = True
+    recips.pop(commenter_id, None)
+    items = []
+    for uid in recips:
+        items.append((uid, "New reply in a Crew Lounge discussion.", url,
+                      "New reply in the Crew Lounge on BtwnFlghts",
+                      f"Hi {{name}},\n\n{commenter_name} replied in the "
+                      f"discussion \"{disc['title']}\" on BtwnFlghts:\n\n"
+                      f"\"{comment_body[:300]}\"\n\n"
+                      f"Read it at {base}{url}\n\n"
+                      "Tip: turn on push notifications in the app (My Profile "
+                      "> Push notifications) to get Crew Lounge activity "
+                      "instantly - and stop these emails."))
+    if items:
+        _lg_notify_bg(items)
+
+
+def _lg_maybe_hide(db, target_type, target_id):
+    """A discussion or comment hides at 3 reports, like reviews."""
+    n = db.execute("SELECT COUNT(*) AS n FROM lounge_reports "
+                   "WHERE target_type=? AND target_id=?",
+                   (target_type, target_id)).fetchone()["n"]
+    if n >= 3:
+        tbl = ("lounge_discussions" if target_type == "discussion"
+               else "lounge_comments")
+        db.execute(f"UPDATE {tbl} SET hidden = 1 WHERE id = ?", (target_id,))
+        db.commit()
+
+
+def _lg_reported_items(db):
+    rows = db.execute(
+        "SELECT target_type, target_id, COUNT(*) AS n FROM lounge_reports "
+        "GROUP BY target_type, target_id ORDER BY n DESC").fetchall()
+    items = []
+    for r in rows:
+        if r["target_type"] == "discussion":
+            t = db.execute(
+                "SELECT d.title AS label, d.hidden, u.name AS author "
+                "FROM lounge_discussions d JOIN users u ON u.id = d.user_id "
+                "WHERE d.id = ?", (r["target_id"],)).fetchone()
+        else:
+            t = db.execute(
+                "SELECT substr(c.body, 1, 80) AS label, c.hidden, "
+                "u.name AS author FROM lounge_comments c "
+                "JOIN users u ON u.id = c.user_id WHERE c.id = ?",
+                (r["target_id"],)).fetchone()
+        if not t:
+            continue
+        reasons = [x["reason"] for x in db.execute(
+            "SELECT reason FROM lounge_reports WHERE target_type=? "
+            "AND target_id=?", (r["target_type"], r["target_id"])).fetchall()]
+        items.append({"target_type": r["target_type"],
+                      "target_id": r["target_id"], "n": r["n"],
+                      "label": t["label"], "hidden": t["hidden"],
+                      "author": t["author"], "reasons": reasons})
+    return items
+
+
+def _lg_insert_id(db, sql, params):
+    """INSERT and return the new row id on both backends (psycopg2 has no
+    lastrowid, so Postgres uses RETURNING id). Commits."""
+    if USE_POSTGRES:
+        cur = db.execute(sql + " RETURNING id", params)
+        row = cur.fetchone()
+        db.commit()
+        return row["id"]
+    cur = db.execute(sql, params)
+    db.commit()
+    return cur.lastrowid
+
+
+def _lg_save_photo(db, discussion_id, file):
+    """Store the one optional discussion photo, resized like review photos."""
+    if not _PIL_OK or not file or not file.filename:
+        return
+    try:
+        img = Image.open(file.stream)
+        img.verify()
+        file.stream.seek(0)
+        img = ImageOps.exif_transpose(Image.open(file.stream)).convert("RGB")
+        img.thumbnail((1200, 1200))
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=72)
+        db.execute("INSERT INTO lounge_photos (discussion_id, data) VALUES (?,?)",
+                   (discussion_id, base64.b64encode(buf.getvalue()).decode()))
+    except Exception:
+        pass
+
+
+def _lg_topic_card(db, d, viewer, from_lounge_id, lounges_by_id, full=False):
+    home = lounges_by_id.get(d["lounge_id"])
+    chips = []
+    if home:
+        if home["kind"] == "airport":
+            chips.append(f'<span class="lg-chip lg-chip-air">✈ {esc(home["airport_code"])}</span>')
+        else:
+            icon = f'{esc(home["icon"])} ' if home["icon"] else ""
+            chips.append(f'<span class="lg-chip">{icon}{esc(home["name"])}</span>')
+    chips.append(f'<span class="lg-chip">{esc(d["category"])}</span>')
+    if d["airport_code"] and not (home and home["kind"] == "airport"
+                                  and home["airport_code"] == d["airport_code"]):
+        chips.append(f'<span class="lg-chip lg-chip-air">✈ {esc(d["airport_code"])}</span>')
+    photo = (f'<a href="/lounge-photo/{d["photo_id"]}" target="_blank" rel="noopener">'
+             f'<img class="lg-photo" src="/lounge-photo/{d["photo_id"]}" '
+             f'alt="Discussion photo" loading="lazy"></a>') if d["photo_id"] else ""
+    topic_url = f'/lounge/topic/{d["id"]}?from={from_lounge_id}'
+    back = f'/lounge/topic/{d["id"]}?from={from_lounge_id}' if full else f'/lounge/{from_lounge_id}'
+    if viewer:
+        like_cls = "lg-act on" if d["liked"] else "lg-act"
+        save_cls = "lg-act on" if d["saved"] else "lg-act"
+        actions = (
+            f'<form method="post" action="/lounge/topic/{d["id"]}/like" class="lg-act-form">'
+            f'<input type="hidden" name="back" value="{back}">'
+            f'<button type="submit" class="{like_cls}" title="Like">♥ {d["like_count"]}</button></form>'
+            f'<a class="lg-act" href="{topic_url}">💬 {d["comment_count"]}</a>'
+            f'<form method="post" action="/lounge/topic/{d["id"]}/bookmark" class="lg-act-form">'
+            f'<input type="hidden" name="back" value="{back}">'
+            f'<button type="submit" class="{save_cls}" title="Bookmark">🔖</button></form>')
+        if full:
+            fol_cls = "lg-act on" if d["followed"] else "lg-act"
+            fol_label = "Following ✓" if d["followed"] else "Follow discussion"
+            actions += (
+                f'<form method="post" action="/lounge/topic/{d["id"]}/follow" class="lg-act-form">'
+                f'<input type="hidden" name="back" value="{back}">'
+                f'<button type="submit" class="{fol_cls}">{fol_label}</button></form>')
+        if d["user_id"] != viewer["id"]:
+            actions += (f'<a class="lg-act lg-report-link" href="/lounge/report?'
+                        f'target_type=discussion&target_id={d["id"]}&'
+                        f'back={urllib.parse.quote(back, safe="")}">Report</a>')
+    else:
+        actions = (
+            f'<a class="lg-act" href="/register">♥ {d["like_count"]}</a>'
+            f'<a class="lg-act" href="{topic_url}">💬 {d["comment_count"]}</a>'
+            f'<a class="lg-act" href="/register">🔖</a>')
+    body_html = esc(d["body"])
+    if not full and len(body_html) > 600:
+        body_html = body_html[:600] + "…"
+    title_html = (esc(d["title"]) if full else
+                  f'<a href="{topic_url}">{esc(d["title"])}</a>')
+    return (
+        f'<div class="card lg-topic">'
+        f'<div class="lg-topic-head">{_avatar_html(d["user_id"], 40)}'
+        f'<div class="lg-topic-who"><div class="lg-topic-name">{esc(d["author_name"])}</div>'
+        f'<div class="lg-topic-role">{esc(_lg_author_line(d))}</div></div>'
+        f'<div class="lg-topic-time">{_lg_ago(d["created_at"])}</div></div>'
+        f'<h3 class="lg-topic-title">{title_html}</h3>'
+        f'<p class="lg-topic-body">{body_html}</p>'
+        f'{photo}'
+        f'<div class="lg-chips">{"".join(chips)}</div>'
+        f'<div class="lg-actions">{actions}</div></div>')
+
+
+def _lg_selector_html(db, viewer, selected_id):
+    lounges = db.execute("SELECT * FROM lounges").fetchall()
+    topics = sorted([l for l in lounges if l["kind"] == "topic"],
+                    key=lambda l: l["id"])
+    airports = sorted([l for l in lounges if l["kind"] == "airport"],
+                      key=lambda l: (l["airport_code"] or ""))
+    followed = set()
+    if viewer:
+        followed = {r["lounge_id"] for r in db.execute(
+            "SELECT lounge_id FROM lounge_follows WHERE user_id=?",
+            (viewer["id"],)).fetchall()}
+
+    def row(l):
+        st = _lg_stats(db, l)
+        sel = " on" if selected_id and l["id"] == selected_id else ""
+        if l["kind"] == "airport":
+            place = l["airport_city"] or ""
+            if l["airport_state"]:
+                place = f"{place}, {l['airport_state']}" if place else l["airport_state"]
+            name_line = f'{esc(l["airport_code"])} — {esc(l["name"])} · {esc(place)}'
+        else:
+            name_line = esc(l["name"])
+        star = "★" if l["id"] in followed else "☆"
+        if viewer:
+            star_html = (f'<form method="post" action="/lounge/{l["id"]}/follow" '
+                         f'class="lg-star-form"><button type="submit" '
+                         f'class="lg-star{" on" if l["id"] in followed else ""}" '
+                         f'title="Follow this lounge">{star}</button></form>')
+        else:
+            star_html = f'<a class="lg-star" href="/register" title="Follow this lounge">{star}</a>'
+        return (f'<div class="lg-lounge-row{sel}">'
+                f'<a class="lg-lounge-link" href="/lounge/{l["id"]}">'
+                f'{_lg_badge_html(l)}<span class="lg-lounge-meta">'
+                f'<span class="lg-lounge-name">{name_line}</span>'
+                f'<span class="lg-lounge-sub">{st["discussions"]} discussions · '
+                f'{st["members"]} members</span></span></a>{star_html}</div>')
+
+    if viewer:
+        create_row = ('<a class="lg-add-row" href="#" '
+                      'onclick="lgOpen(\'lgCreateLoungeOverlay\');return false;">+ Create lounge</a>')
+        add_airport_row = ('<a class="lg-add-row" href="#" '
+                           'onclick="lgOpen(\'lgAddAirportOverlay\');return false;">+ Add airport lounge</a>')
+    else:
+        create_row = '<a class="lg-add-row" href="/register">+ Create lounge</a>'
+        add_airport_row = '<a class="lg-add-row" href="/register">+ Add airport lounge</a>'
+    return (
+        '<div class="card lg-selector">'
+        '<h2 class="lg-group-title">CREW LOUNGES</h2>'
+        + "".join(row(l) for l in topics)
+        + create_row
+        + '<h2 class="lg-group-title">AIRPORT LOUNGES</h2>'
+        + "".join(row(l) for l in airports)
+        + add_airport_row
+        + '<p class="lg-help">Crew Lounges can be about anything — any member '
+          'can add a new one here. Tap the star to follow a lounge; followed '
+          'lounges surface new posts in your notifications.</p></div>')
+
+
+def _lg_header_html(db, lounge, viewer, sort, q):
+    st = _lg_stats(db, lounge)
+    following = False
+    if viewer:
+        following = bool(db.execute(
+            "SELECT 1 AS x FROM lounge_follows WHERE user_id=? AND lounge_id=?",
+            (viewer["id"], lounge["id"])).fetchone())
+    if viewer:
+        start_btn = ('<button type="button" class="lg-primary" '
+                     'onclick="lgOpen(\'lgCreateTopicOverlay\')">Start a discussion</button>')
+        fol_label = "Following this lounge ✓" if following else "Follow this lounge"
+        fol_btn = (f'<form method="post" action="/lounge/{lounge["id"]}/follow" '
+                   f'class="lg-follow-form"><button type="submit" class="lg-ghost">'
+                   f'{fol_label}</button></form>')
+    else:
+        start_btn = '<a class="lg-primary" href="/register">Start a discussion</a>'
+        fol_btn = '<a class="lg-ghost" href="/register">Follow this lounge</a>'
+    tabs = []
+    for key, label in LOUNGE_SORTS:
+        if not viewer and key in ("following", "saved"):
+            tabs.append(f'<a class="lg-tab" href="/register">{label}</a>')
+        else:
+            on = " on" if sort == key else ""
+            href = f'/lounge/{lounge["id"]}?sort={key}'
+            if q:
+                href += f'&q={urllib.parse.quote(q)}'
+            tabs.append(f'<a class="lg-tab{on}" href="{href}">{label}</a>')
+    return (
+        f'<div class="card lg-head">'
+        f'<div class="lg-head-top">{_lg_badge_html(lounge, big=True)}'
+        f'<div class="lg-head-titles"><h1>{esc(_lg_lounge_title(lounge))}</h1>'
+        f'<div class="lg-head-sub">{esc(_lg_lounge_subtitle(lounge))}</div></div></div>'
+        f'<div class="lg-stats">'
+        f'<div class="lg-stat"><div class="lg-stat-n">{st["members"]}</div>'
+        f'<div class="lg-stat-l">Members in this lounge</div></div>'
+        f'<div class="lg-stat"><div class="lg-stat-n">{st["discussions"]}</div>'
+        f'<div class="lg-stat-l">Discussions</div></div>'
+        f'<div class="lg-stat"><div class="lg-stat-n">{st["comments"]}</div>'
+        f'<div class="lg-stat-l">Comments</div></div></div>'
+        f'<div class="lg-head-actions">{start_btn}{fol_btn}</div>'
+        f'<div class="lg-head-tools">'
+        f'<form method="get" action="/lounge/{lounge["id"]}" class="lg-search">'
+        f'<input type="hidden" name="sort" value="{esc(sort)}">'
+        f'<input type="text" name="q" value="{esc(q)}" '
+        f'placeholder="Search discussions in this lounge…"></form>'
+        f'<div class="lg-tabs">{"".join(tabs)}</div>'
+        f'</div></div>')
+
+
+def _lg_rails_html(db, viewer):
+    mod_items = _lg_reported_items(db)
+    mod_open = len([i for i in mod_items if not i["hidden"]])
+    pref_rows = []
+    for key, label, _default in LOUNGE_PREF_DEFS:
+        on = _lg_pref(db, viewer["id"], key)
+        pref_rows.append(
+            f'<form method="post" action="/lounge/prefs" class="lg-pref-row">'
+            f'<span>{label}</span>'
+            f'<input type="hidden" name="pref_key" value="{key}">'
+            f'<input type="checkbox" name="enabled" value="1" '
+            f'{"checked" if on else ""} onchange="this.form.submit()"></form>')
+    return (
+        '<div class="card lg-rail-card"><h3>Notification preferences</h3>'
+        + "".join(pref_rows) + '</div>'
+        '<div class="card lg-rail-card"><h3>Moderation</h3>'
+        f'<div class="lg-mod-row"><span class="lg-mod-count">{mod_open}</span>'
+        '<span>Reported content waiting for review</span></div>'
+        '<a class="ghost-btn lg-mod-btn" href="/lounge/moderation">Open moderation queue</a></div>')
+
+
+def _lg_overlays_html(db, selected, form, err, overlay):
+    """The three member overlays: Create topic, Create lounge, Add airport
+    lounge. `form` repopulates values after a failed POST; `overlay` names
+    the one to open on load."""
+    form = form or {}
+    lounges = db.execute("SELECT * FROM lounges").fetchall()
+    topics = sorted([l for l in lounges if l["kind"] == "topic"], key=lambda l: l["id"])
+    airports = sorted([l for l in lounges if l["kind"] == "airport"],
+                       key=lambda l: (l["airport_code"] or ""))
+    sel_id = form.get("lounge_id")
+    sel_id = int(sel_id) if sel_id and str(sel_id).isdigit() else (selected["id"] if selected else None)
+    opts = []
+    for l in topics + airports:
+        if l["kind"] == "airport":
+            label = f'✈ {_lg_lounge_title(l)}'
+        else:
+            label = f'{l["icon"]} {l["name"]}' if l["icon"] else l["name"]
+        s = " selected" if sel_id and l["id"] == sel_id else ""
+        opts.append(f'<option value="{l["id"]}"{s}>{esc(label)}</option>')
+    cur_cat = form.get("category", "")
+    cat_opts = ['<option value="" disabled' + ("" if cur_cat else " selected") + '>Choose a category</option>']
+    for c in LOUNGE_CATEGORIES:
+        s = " selected" if c == cur_cat else ""
+        cat_opts.append(f'<option value="{esc(c)}"{s}>{esc(c)}</option>')
+    cur_icon = form.get("icon", "💬")
+    icon_btns = ['<button type="button" class="lg-icon-btn lg-no-icon' +
+                 (' on' if cur_icon == "" else "") +
+                 '" data-icon="" aria-label="No icon for this lounge">No icon</button>']
+    for ic in LOUNGE_ICON_CHOICES:
+        icon_btns.append(f'<button type="button" class="lg-icon-btn{" on" if cur_icon == ic else ""}" '
+                         f'data-icon="{ic}" aria-label="Use {ic} as the lounge icon">{ic}</button>')
+
+    def err_line(which):
+        if overlay == which and err:
+            return f'<div class="error lg-form-err">{esc(err)}</div>'
+        return ""
+
+    def open_cls(which):
+        return " open" if overlay == which else ""
+
+    create_topic = (
+        f'<div class="lg-overlay{open_cls("create_topic")}" id="lgCreateTopicOverlay">'
+        '<div class="lg-sheet"><h2>Create topic</h2>'
+        '<p class="lg-sheet-sub">Start a discussion in a lounge. It stays with that lounge.</p>'
+        f'{err_line("create_topic")}'
+        '<form method="post" action="/lounge/create-topic" enctype="multipart/form-data">'
+        '<label>Lounge</label>'
+        f'<select name="lounge_id" id="ctLounge">{"".join(opts)}</select>'
+        '<label>Topic title</label>'
+        f'<input type="text" name="title" maxlength="110" placeholder="e.g. Best coffee near the crew hotel" value="{esc(form.get("title", ""))}">'
+        '<label>Category</label>'
+        f'<select name="category">{"".join(cat_opts)}</select>'
+        '<label>Airport code (optional)</label>'
+        f'<input type="text" name="airport_code" id="ctAirport" maxlength="4" placeholder="e.g. DTW" value="{esc(form.get("airport_code", ""))}" style="text-transform:uppercase">'
+        '<div class="lg-airport-suggest" id="ctAirportSuggest"></div>'
+        '<div class="lg-airport-match" id="ctAirportMatch"></div>'
+        '<div class="lg-airport-err" id="ctAirportErr">That airport code isn’t recognized — check the code and try again, or leave it blank.</div>'
+        '<label>Description</label>'
+        f'<textarea name="body" rows="4" placeholder="What should crew know? Times, prices, and how to find it help most.">{esc(form.get("body", ""))}</textarea>'
+        '<label>Photo (optional)</label>'
+        '<label class="lg-file-pick"><span id="ctPhotoLabel">Attach a photo of the place</span>'
+        '<input type="file" name="photo" accept="image/*" id="ctPhoto" style="display:none"></label>'
+        '<div class="lg-sheet-btns"><button type="button" class="lg-ghost" onclick="lgClose(this)">Cancel</button>'
+        '<button type="submit" class="lg-primary">Publish topic</button></div>'
+        '</form></div></div>')
+    create_lounge = (
+        f'<div class="lg-overlay{open_cls("create_lounge")}" id="lgCreateLoungeOverlay">'
+        '<div class="lg-sheet"><h2>Create lounge</h2>'
+        '<p class="lg-sheet-sub">Any member can add a Crew Lounge about anything. It appears in the selector for everyone right away.</p>'
+        f'{err_line("create_lounge")}'
+        '<form method="post" action="/lounge/create-lounge">'
+        '<label>Lounge name</label>'
+        f'<input type="text" name="name" maxlength="48" placeholder="e.g. Crew Pets, Sim & Checkride Talk" value="{esc(form.get("name", ""))}">'
+        '<label>Short description</label>'
+        f'<input type="text" name="description" maxlength="90" placeholder="What is this lounge for?" value="{esc(form.get("description", ""))}">'
+        '<label>Icon (optional)</label>'
+        f'<div class="lg-icon-pick" role="group" aria-label="Pick a lounge icon">{"".join(icon_btns)}</div>'
+        f'<input type="hidden" name="icon" id="clIcon" value="{esc(cur_icon)}">'
+        '<div class="lg-sheet-btns"><button type="button" class="lg-ghost" onclick="lgClose(this)">Cancel</button>'
+        '<button type="submit" class="lg-primary">Create lounge</button></div>'
+        '</form></div></div>')
+    add_airport = (
+        f'<div class="lg-overlay{open_cls("add_airport")}" id="lgAddAirportOverlay">'
+        '<div class="lg-sheet"><h2>Add airport lounge</h2>'
+        '<p class="lg-sheet-sub">Pick an airport — its lounge appears in the selector for everyone right away.</p>'
+        f'{err_line("add_airport")}'
+        '<form method="post" action="/lounge/add-airport-lounge">'
+        '<label>Airport code</label>'
+        f'<input type="text" name="airport_code" id="aaAirport" maxlength="4" placeholder="e.g. DTW" value="{esc(form.get("airport_code", ""))}" style="text-transform:uppercase">'
+        '<div class="lg-airport-suggest" id="aaAirportSuggest"></div>'
+        '<div class="lg-airport-match" id="aaAirportMatch"></div>'
+        '<div class="lg-airport-err" id="aaAirportErr">That airport code isn’t recognized — check the code and try again.</div>'
+        '<div class="lg-sheet-btns"><button type="button" class="lg-ghost" onclick="lgClose(this)">Cancel</button>'
+        '<button type="submit" class="lg-primary">Add airport lounge</button></div>'
+        '</form></div></div>')
+    airport_data = {}
+    for l in airports:
+        airport_data[str(l["id"])] = l["airport_code"]
+    js = LG_JS.replace("__AIRPORT_LOUNGES__", json.dumps(airport_data))
+    return create_topic + create_lounge + add_airport + js
+
+
+LG_JS = """
+<script>
+function lgOpen(id){var el=document.getElementById(id);if(el)el.classList.add('open');}
+function lgClose(btn){var el=btn.closest('.lg-overlay');if(el)el.classList.remove('open');}
+document.querySelectorAll('.lg-overlay').forEach(function(ov){
+  ov.addEventListener('click',function(e){if(e.target===ov)ov.classList.remove('open');});
+});
+document.querySelectorAll('.lg-icon-btn').forEach(function(b){
+  b.addEventListener('click',function(){
+    document.querySelectorAll('.lg-icon-btn').forEach(function(x){x.classList.remove('on');});
+    b.classList.add('on');
+    document.getElementById('clIcon').value=b.getAttribute('data-icon');
+  });
+});
+var ctPhoto=document.getElementById('ctPhoto');
+if(ctPhoto){ctPhoto.addEventListener('change',function(){
+  if(ctPhoto.files&&ctPhoto.files.length){document.getElementById('ctPhotoLabel').textContent=ctPhoto.files[0].name;}
+});}
+var LG_AIRPORT_LOUNGES=__AIRPORT_LOUNGES__;
+function lgAirportWire(inputId,suggestId,matchId,errId){
+  var input=document.getElementById(inputId),sug=document.getElementById(suggestId),
+      match=document.getElementById(matchId),err=document.getElementById(errId),timer=null;
+  if(!input)return;
+  function clearAll(){sug.innerHTML='';match.textContent='';err.style.display='none';}
+  input.addEventListener('input',function(){
+    var v=input.value.trim().toUpperCase();
+    if(v.length<2){clearAll();return;}
+    clearTimeout(timer);
+    timer=setTimeout(function(){
+      fetch('/lounge/airport-lookup?q='+encodeURIComponent(v)).then(function(r){return r.json();}).then(function(d){
+        sug.innerHTML='';
+        (d.results||[]).forEach(function(a){
+          var b=document.createElement('button');b.type='button';b.className='lg-suggest-row';
+          b.textContent=a.code+' · '+a.name+' · '+a.city+(a.state?', '+a.state:'');
+          b.addEventListener('click',function(){
+            input.value=a.code;match.textContent=a.display;err.style.display='none';sug.innerHTML='';
+          });
+          sug.appendChild(b);
+        });
+        if(d.exact){match.textContent=d.exact.display;err.style.display='none';}
+        else if(v.length>=3){match.textContent='';err.style.display='block';}
+        else{match.textContent='';err.style.display='none';}
+      }).catch(function(){});
+    },200);
+  });
+}
+lgAirportWire('ctAirport','ctAirportSuggest','ctAirportMatch','ctAirportErr');
+lgAirportWire('aaAirport','aaAirportSuggest','aaAirportMatch','aaAirportErr');
+var ctLounge=document.getElementById('ctLounge');
+if(ctLounge){
+  var prefillAirport=function(){
+    var code=LG_AIRPORT_LOUNGES[ctLounge.value];
+    var input=document.getElementById('ctAirport');
+    if(code&&input&&!input.value){
+      input.value=code;
+      input.dispatchEvent(new Event('input'));
+    }
+  };
+  ctLounge.addEventListener('change',prefillAirport);
+  prefillAirport();
+}
+</script>"""
+
+
+def _lounge_public_page(inner, flash=None):
+    """Logged-out preview chrome: wordmark + Sign in / Create account (no
+    bell, no avatar, no Log out) and the persistent visitor bar."""
+    msg = f'<div class="flash">{flash}</div>' if flash else ""
+    topbar = (
+        '<div class="topbar">'
+        '<a href="/" class="brand-logo"><img class="logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts">'
+        '<img class="logo-light-img" src="/static/logo-words-light.webp?v=4" alt="BtwnFlghts">'
+        '<span class="brand-tag">&ldquo;Life Happens Between Flights.&rdquo;</span></a>'
+        '<div class="topbar-right">'
+        '<button id="theme_toggle" class="icon-btn" onclick="pccToggleTheme(this)" title="Switch light / dark">☀️</button>'
+        '<a href="/login" class="logout_link topbar-logout">Sign in</a>'
+        '<a href="/register" class="menu-btn" style="text-decoration:none">Create account</a>'
+        '</div></div>')
+    bar = ('<div class="lg-visitor-bar"><p><b>You\'re browsing as a visitor.</b> '
+           'Read every public lounge — create an account to post, like, message, '
+           'and connect.</p><a class="lg-primary" href="/register">Create account</a></div>')
+    body = topbar + msg + inner + '<div style="height:96px"></div>' + bar + THEME_JS
+    return page("Crew Lounge", None, body)
+
+
+def _lounge_page(user, lounge_id=None, sort="latest", q="", overlay=None,
+                 form=None, err=None, flash=None):
+    db = get_db()
+    if sort not in dict(LOUNGE_SORTS):
+        sort = "latest"
+    lounges = db.execute("SELECT * FROM lounges").fetchall()
+    lounges_by_id = {l["id"]: l for l in lounges}
+    selected = _lg_lounge(db, lounge_id) if lounge_id else None
+    if selected is None and lounges:
+        topics = [l for l in lounges if l["kind"] == "topic"]
+        selected = topics[0] if topics else lounges[0]
+    selector = _lg_selector_html(db, user, selected["id"] if selected else None)
+    if selected:
+        main = _lg_header_html(db, selected, user, sort, q)
+        feed = _lg_feed(db, selected, user, sort, q)
+        if feed:
+            main += "".join(_lg_topic_card(db, d, user, selected["id"],
+                                           lounges_by_id) for d in feed[:100])
+        else:
+            if q:
+                empty = "No discussions match your search."
+            elif sort == "following":
+                empty = "Discussions you follow will show up here."
+            elif sort == "saved":
+                empty = "Discussions you bookmark will show up here."
+            elif sort == "unanswered":
+                empty = "Every discussion here has a reply."
+            else:
+                empty = "No discussions in this lounge yet — start the first one."
+            main += f'<div class="card lg-empty">{empty}</div>'
+    else:
+        if user:
+            empty = ("No lounges yet — be the first to add one with "
+                     "+ Create lounge or + Add airport lounge.")
+        else:
+            empty = "No lounges yet — check back soon."
+        main = f'<div class="card lg-empty">{empty}</div>'
+    rails = _lg_rails_html(db, user) if user else ""
+    body = (f'<div class="lg-layout"><aside class="lg-rail-left">{selector}</aside>'
+            f'<div class="lg-main">{main}</div>'
+            f'<aside class="lg-rail-right">{rails}</aside></div>')
+    if user:
+        body += _lg_overlays_html(db, selected, form, err, overlay)
+        return page("Crew Lounge", user, body, flash=flash)
+    return _lounge_public_page(body, flash=flash)
+
+
+@app.route("/lounge")
+@app.route("/lounge/<int:lounge_id>")
+def lounge_home(lounge_id=None):
+    user = current_user()
+    if user and not _terms_accepted(user):
+        return redirect(url_for("accept_terms", next=request.path))
+    return _lounge_page(user, lounge_id, request.args.get("sort", "latest"),
+                        request.args.get("q", "").strip())
+
+
+@app.route("/lounge/topic/<int:discussion_id>")
+def lounge_topic(discussion_id):
+    user = current_user()
+    if user and not _terms_accepted(user):
+        return redirect(url_for("accept_terms", next=request.path))
+    db = get_db()
+    d = db.execute(
+        "SELECT d.*, u.name AS author_name, u.position AS author_position, "
+        "u.aircraft AS author_aircraft, u.base AS author_base, "
+        "(SELECT COUNT(*) FROM lounge_comments c WHERE c.discussion_id = d.id "
+        "AND c.hidden = 0) AS comment_count, "
+        "(SELECT COUNT(*) FROM lounge_likes l WHERE l.target_type = 'discussion' "
+        "AND l.target_id = d.id) AS like_count, "
+        "(SELECT p.id FROM lounge_photos p WHERE p.discussion_id = d.id "
+        "ORDER BY p.id LIMIT 1) AS photo_id "
+        "FROM lounge_discussions d JOIN users u ON u.id = d.user_id "
+        "WHERE d.id = ?", (discussion_id,)).fetchone()
+    if not d:
+        return redirect(url_for("lounge_home"))
+    d = {k: d[k] for k in d.keys()}
+    lounges = db.execute("SELECT * FROM lounges").fetchall()
+    lounges_by_id = {l["id"]: l for l in lounges}
+    home = lounges_by_id.get(d["lounge_id"])
+    from_id = request.args.get("from", type=int)
+    viewing = lounges_by_id.get(from_id) if from_id else None
+    if viewing is not None:
+        where, params = _lg_set_where(viewing)
+        in_set = db.execute(
+            f"SELECT 1 AS x FROM lounge_discussions d WHERE d.id = ? AND {where}",
+            (discussion_id,) + params).fetchone()
+        if not in_set:
+            viewing = None
+    if viewing is None:
+        viewing = home
+    if d.get("hidden") and (not user or user["id"] != d["user_id"]):
+        body = ('<div class="card"><h2>Discussion unavailable</h2>'
+                '<p class="muted">This discussion is no longer available.</p>'
+                f'<p><a href="/lounge/{viewing["id"] if viewing else ""}">← Back to the Crew Lounge</a></p></div>')
+        if user:
+            return page("Crew Lounge", user, body)
+        return _lounge_public_page(body)
+    if user:
+        d["liked"] = bool(db.execute(
+            "SELECT 1 AS x FROM lounge_likes WHERE user_id=? "
+            "AND target_type = 'discussion' AND target_id = ?",
+            (user["id"], d["id"])).fetchone())
+        d["saved"] = bool(db.execute(
+            "SELECT 1 AS x FROM lounge_bookmarks WHERE user_id=? "
+            "AND discussion_id = ?", (user["id"], d["id"])).fetchone())
+        d["followed"] = bool(db.execute(
+            "SELECT 1 AS x FROM lounge_discussion_follows WHERE user_id=? "
+            "AND discussion_id = ?", (user["id"], d["id"])).fetchone())
+    else:
+        d["liked"] = d["saved"] = d["followed"] = False
+    comments = db.execute(
+        "SELECT c.*, u.name AS author_name, u.position AS author_position, "
+        "u.aircraft AS author_aircraft, u.base AS author_base, "
+        "(SELECT COUNT(*) FROM lounge_likes l WHERE l.target_type = 'comment' "
+        "AND l.target_id = c.id) AS like_count "
+        "FROM lounge_comments c JOIN users u ON u.id = c.user_id "
+        "WHERE c.discussion_id = ? AND c.hidden = 0 ORDER BY c.id",
+        (d["id"],)).fetchall()
+    liked_comments = set()
+    if user:
+        liked_comments = {r["target_id"] for r in db.execute(
+            "SELECT target_id FROM lounge_likes WHERE user_id=? "
+            "AND target_type = 'comment'", (user["id"],)).fetchall()}
+    back_url = f'/lounge/topic/{d["id"]}?from={viewing["id"] if viewing else ""}'
+    comment_html = []
+    for c in comments:
+        cd = {k: c[k] for k in c.keys()}
+        if user:
+            lc = "lg-act on" if cd["id"] in liked_comments else "lg-act"
+            c_actions = (
+                f'<form method="post" action="/lounge/comment/{cd["id"]}/like" class="lg-act-form">'
+                f'<input type="hidden" name="back" value="{back_url}">'
+                f'<button type="submit" class="{lc}" title="Like">♥ {cd["like_count"]}</button></form>')
+            if cd["user_id"] != user["id"]:
+                c_actions += (
+                    f'<a class="lg-act lg-report-link" href="/lounge/report?'
+                    f'target_type=comment&target_id={cd["id"]}&'
+                    f'back={urllib.parse.quote(back_url, safe="")}">Report</a>')
+        else:
+            c_actions = f'<a class="lg-act" href="/register">♥ {cd["like_count"]}</a>'
+        comment_html.append(
+            f'<div class="lg-comment"><div class="lg-topic-head">'
+            f'{_avatar_html(cd["user_id"], 32)}'
+            f'<div class="lg-topic-who"><div class="lg-topic-name">{esc(cd["author_name"])}</div>'
+            f'<div class="lg-topic-role">{esc(_lg_author_line(cd))}</div></div>'
+            f'<div class="lg-topic-time">{_lg_ago(cd["created_at"])}</div></div>'
+            f'<p class="lg-topic-body">{esc(cd["body"])}</p>'
+            f'<div class="lg-actions">{c_actions}</div></div>')
+    if user:
+        composer = (
+            f'<div class="card"><h3>Join the discussion</h3>'
+            f'<form method="post" action="/lounge/topic/{d["id"]}/comment">'
+            f'<input type="hidden" name="from" value="{viewing["id"] if viewing else ""}">'
+            '<textarea name="body" rows="3" placeholder="Write a reply…" required></textarea>'
+            '<button type="submit">Post comment</button></form></div>')
+    else:
+        composer = ('<div class="card"><p class="muted">Create an account to '
+                    'join the discussion.</p><p><a class="lg-primary" '
+                    'href="/register">Create account</a></p></div>')
+    back_label = esc(_lg_lounge_title(viewing)) if viewing else "Crew Lounge"
+    back_href = f'/lounge/{viewing["id"]}' if viewing else "/lounge"
+    body = (f'<p class="lg-back"><a href="{back_href}">← Back to {back_label}</a></p>'
+            + _lg_topic_card(db, d, user, viewing["id"] if viewing else d["lounge_id"],
+                             lounges_by_id, full=True)
+            + '<div class="card"><h3>Comments</h3>'
+            + ("".join(comment_html) if comment_html
+               else '<p class="muted">No comments yet — be the first to reply.</p>')
+            + '</div>' + composer)
+    if user:
+        return page("Crew Lounge", user, body)
+    return _lounge_public_page(body)
+
+
+@app.route("/lounge/create-lounge", methods=["POST"])
+@login_required
+def lounge_create_lounge():
+    user = current_user()
+    db = get_db()
+    name = request.form.get("name", "").strip()[:48]
+    desc = request.form.get("description", "").strip()[:90]
+    icon = request.form.get("icon", "💬").strip()
+    if icon not in LOUNGE_ICON_CHOICES:
+        icon = "" if icon == "" else "💬"
+    if not name:
+        return _lounge_page(user, None, "latest", "", overlay="create_lounge",
+                            form=request.form, err="Give the lounge a name first.")
+    if not desc:
+        desc = f"A crew lounge about {name}."
+    new_id = _lg_insert_id(
+        db,
+        "INSERT INTO lounges (kind, name, description, icon, created_by) "
+        "VALUES ('topic', ?, ?, ?, ?)", (name, desc, icon, user["id"]))
+    db.execute("INSERT INTO lounge_follows (user_id, lounge_id) VALUES (?,?)",
+               (user["id"], new_id))
+    db.commit()
+    return redirect(url_for("lounge_home", lounge_id=new_id))
+
+
+@app.route("/lounge/add-airport-lounge", methods=["POST"])
+@login_required
+def lounge_add_airport():
+    user = current_user()
+    db = get_db()
+    canon = _lg_canon_airport(request.form.get("airport_code", ""))
+    if not canon:
+        return _lounge_page(user, None, "latest", "", overlay="add_airport",
+                            form=request.form,
+                            err="That airport code isn’t recognized — check the code and try again.")
+    dup = db.execute("SELECT id FROM lounges WHERE kind = 'airport' "
+                     "AND airport_code = ?", (canon,)).fetchone()
+    if dup:
+        return redirect(url_for("lounge_home", lounge_id=dup["id"]))
+    _lat, _lon, city, aname = AIRPORT_COORDS[canon]
+    new_id = _lg_insert_id(
+        db,
+        "INSERT INTO lounges (kind, name, description, icon, airport_code, "
+        "airport_name, airport_city, airport_state, created_by) "
+        "VALUES ('airport', ?, '', '', ?, ?, ?, ?, ?)",
+        (aname, canon, aname, city, airport_state(canon), user["id"]))
+    db.execute("INSERT INTO lounge_follows (user_id, lounge_id) VALUES (?,?)",
+               (user["id"], new_id))
+    db.commit()
+    return redirect(url_for("lounge_home", lounge_id=new_id))
+
+
+@app.route("/lounge/create-topic", methods=["POST"])
+@login_required
+def lounge_create_topic():
+    user = current_user()
+    db = get_db()
+    lounge = _lg_lounge(db, request.form.get("lounge_id", type=int))
+    title = request.form.get("title", "").strip()[:110]
+    category = request.form.get("category", "").strip()
+    body_text = request.form.get("body", "").strip()
+    airport_raw = request.form.get("airport_code", "").strip()
+    if not lounge or not title or not body_text or category not in LOUNGE_CATEGORIES:
+        return _lounge_page(user, lounge["id"] if lounge else None, "latest", "",
+                            overlay="create_topic", form=request.form,
+                            err="Give your topic a title, a category, and a short description first.")
+    if lounge["kind"] == "airport":
+        code = lounge["airport_code"]
+    elif airport_raw:
+        code = _lg_canon_airport(airport_raw)
+        if not code:
+            return _lounge_page(user, lounge["id"], "latest", "",
+                                overlay="create_topic", form=request.form,
+                                err="That airport code isn’t recognized — check the code and try again, or leave it blank.")
+    else:
+        code = None
+    did = _lg_insert_id(
+        db,
+        "INSERT INTO lounge_discussions (lounge_id, user_id, title, body, "
+        "category, airport_code) VALUES (?,?,?,?,?,?)",
+        (lounge["id"], user["id"], title, body_text, category, code))
+    _lg_save_photo(db, did, request.files.get("photo"))
+    db.execute("INSERT INTO lounge_discussion_follows (user_id, discussion_id) "
+               "VALUES (?,?)", (user["id"], did))
+    db.commit()
+    disc = {"id": did, "lounge_id": lounge["id"], "user_id": user["id"],
+            "title": title, "body": body_text, "airport_code": code}
+    _lg_notify_new_discussion(db, disc, lounge, user["name"])
+    return redirect(url_for("lounge_home", lounge_id=lounge["id"]) + "?sort=latest")
+
+
+@app.route("/lounge/topic/<int:discussion_id>/comment", methods=["POST"])
+@login_required
+def lounge_comment(discussion_id):
+    user = current_user()
+    db = get_db()
+    disc = db.execute("SELECT * FROM lounge_discussions WHERE id=?",
+                      (discussion_id,)).fetchone()
+    body_text = request.form.get("body", "").strip()
+    if not disc or not body_text:
+        return redirect(url_for("lounge_home"))
+    db.execute("INSERT INTO lounge_comments (discussion_id, user_id, body) "
+               "VALUES (?,?,?)", (discussion_id, user["id"], body_text[:4000]))
+    db.commit()
+    try:
+        db.execute("INSERT INTO lounge_discussion_follows (user_id, discussion_id) "
+                   "VALUES (?,?)", (user["id"], discussion_id))
+        db.commit()
+    except _INTEGRITY_ERRORS:
+        db.rollback()
+    _lg_notify_new_comment(db, disc, body_text, user["id"], user["name"])
+    from_id = request.form.get("from", "")
+    suffix = f"?from={from_id}" if from_id.isdigit() else ""
+    return redirect(f"/lounge/topic/{discussion_id}{suffix}")
+
+
+@app.route("/lounge/topic/<int:discussion_id>/like", methods=["POST"])
+@login_required
+def lounge_like_discussion(discussion_id):
+    user = current_user()
+    db = get_db()
+    row = db.execute("SELECT id FROM lounge_likes WHERE user_id=? "
+                     "AND target_type = 'discussion' AND target_id = ?",
+                     (user["id"], discussion_id)).fetchone()
+    if row:
+        db.execute("DELETE FROM lounge_likes WHERE id=?", (row["id"],))
+    else:
+        db.execute("INSERT INTO lounge_likes (user_id, target_type, target_id) "
+                   "VALUES (?, 'discussion', ?)", (user["id"], discussion_id))
+    db.commit()
+    return redirect(request.form.get("back") or url_for("lounge_home"))
+
+
+@app.route("/lounge/comment/<int:comment_id>/like", methods=["POST"])
+@login_required
+def lounge_like_comment(comment_id):
+    user = current_user()
+    db = get_db()
+    row = db.execute("SELECT id FROM lounge_likes WHERE user_id=? "
+                     "AND target_type = 'comment' AND target_id = ?",
+                     (user["id"], comment_id)).fetchone()
+    if row:
+        db.execute("DELETE FROM lounge_likes WHERE id=?", (row["id"],))
+    else:
+        db.execute("INSERT INTO lounge_likes (user_id, target_type, target_id) "
+                   "VALUES (?, 'comment', ?)", (user["id"], comment_id))
+    db.commit()
+    return redirect(request.form.get("back") or url_for("lounge_home"))
+
+
+@app.route("/lounge/topic/<int:discussion_id>/bookmark", methods=["POST"])
+@login_required
+def lounge_bookmark(discussion_id):
+    user = current_user()
+    db = get_db()
+    row = db.execute("SELECT id FROM lounge_bookmarks WHERE user_id=? "
+                     "AND discussion_id = ?", (user["id"], discussion_id)).fetchone()
+    if row:
+        db.execute("DELETE FROM lounge_bookmarks WHERE id=?", (row["id"],))
+    else:
+        db.execute("INSERT INTO lounge_bookmarks (user_id, discussion_id) "
+                   "VALUES (?,?)", (user["id"], discussion_id))
+    db.commit()
+    return redirect(request.form.get("back") or url_for("lounge_home"))
+
+
+@app.route("/lounge/topic/<int:discussion_id>/follow", methods=["POST"])
+@login_required
+def lounge_follow_discussion(discussion_id):
+    user = current_user()
+    db = get_db()
+    row = db.execute("SELECT id FROM lounge_discussion_follows WHERE user_id=? "
+                     "AND discussion_id = ?", (user["id"], discussion_id)).fetchone()
+    if row:
+        db.execute("DELETE FROM lounge_discussion_follows WHERE id=?", (row["id"],))
+    else:
+        db.execute("INSERT INTO lounge_discussion_follows (user_id, discussion_id) "
+                   "VALUES (?,?)", (user["id"], discussion_id))
+    db.commit()
+    return redirect(request.form.get("back") or url_for("lounge_home"))
+
+
+@app.route("/lounge/<int:lounge_id>/follow", methods=["POST"])
+@login_required
+def lounge_follow_lounge(lounge_id):
+    user = current_user()
+    db = get_db()
+    row = db.execute("SELECT id FROM lounge_follows WHERE user_id=? "
+                     "AND lounge_id = ?", (user["id"], lounge_id)).fetchone()
+    if row:
+        db.execute("DELETE FROM lounge_follows WHERE id=?", (row["id"],))
+    else:
+        db.execute("INSERT INTO lounge_follows (user_id, lounge_id) VALUES (?,?)",
+                   (user["id"], lounge_id))
+    db.commit()
+    return redirect(url_for("lounge_home", lounge_id=lounge_id))
+
+
+@app.route("/lounge/prefs", methods=["POST"])
+@login_required
+def lounge_prefs():
+    user = current_user()
+    db = get_db()
+    key = request.form.get("pref_key", "")
+    if key in {k for k, _l, _d in LOUNGE_PREF_DEFS}:
+        enabled = 1 if request.form.get("enabled") else 0
+        db.execute("INSERT INTO lounge_notif_prefs (user_id, pref_key, enabled) "
+                   "VALUES (?,?,?) ON CONFLICT(user_id, pref_key) "
+                   "DO UPDATE SET enabled = excluded.enabled"
+                   if USE_POSTGRES else
+                   "INSERT OR REPLACE INTO lounge_notif_prefs "
+                   "(user_id, pref_key, enabled) VALUES (?,?,?)",
+                   (user["id"], key, enabled))
+        db.commit()
+    return redirect(url_for("lounge_home"))
+
+
+@app.route("/lounge/report", methods=["GET", "POST"])
+@login_required
+def lounge_report():
+    user = current_user()
+    db = get_db()
+    target_type = request.values.get("target_type", "")
+    target_id = request.values.get("target_id", type=int)
+    back = request.values.get("back", "") or url_for("lounge_home")
+    if not back.startswith("/") or back.startswith("//"):
+        back = url_for("lounge_home")
+    if target_type not in ("discussion", "comment") or not target_id:
+        return redirect(url_for("lounge_home"))
+    if target_type == "discussion":
+        t = db.execute("SELECT d.title AS label, d.user_id, u.name AS author "
+                       "FROM lounge_discussions d JOIN users u ON u.id = d.user_id "
+                       "WHERE d.id = ?", (target_id,)).fetchone()
+    else:
+        t = db.execute("SELECT substr(c.body, 1, 80) AS label, c.user_id, "
+                       "u.name AS author FROM lounge_comments c "
+                       "JOIN users u ON u.id = c.user_id WHERE c.id = ?",
+                       (target_id,)).fetchone()
+    if not t or t["user_id"] == user["id"]:
+        return redirect(back)
+    if request.method == "POST":
+        reason = request.form.get("reason", "").strip() or "Other"
+        inserted = False
+        try:
+            db.execute("INSERT INTO lounge_reports (target_type, target_id, "
+                       "reporter_id, reason) VALUES (?,?,?,?)",
+                       (target_type, target_id, user["id"], reason))
+            db.commit()
+            inserted = True
+        except _INTEGRITY_ERRORS:
+            db.rollback()
+        if inserted:
+            _lg_maybe_hide(db, target_type, target_id)
+            admin_email = os.environ.get("ADMIN_EMAIL", "").strip()
+            if admin_email:
+                send_email(admin_email, "BtwnFlghts: Crew Lounge content was reported",
+                           f"{user['name']} reported a {target_type} in the "
+                           f"Crew Lounge by {t['author']} (reason: {reason}).\n\n"
+                           "Content flagged by 3 members is hidden "
+                           "automatically. You can review reported content in "
+                           "the Crew Lounge moderation queue — reports are "
+                           "acted on within 24 hours.")
+        return redirect(back)
+    body = f"""<div class="card"><h2>Report {target_type}</h2>
+      <p class="muted">Flag <strong>{esc(t['label'])}</strong> by {esc(t['author'])}. Content flagged by 3 members is hidden.</p>
+      <form method="post"><input type="hidden" name="target_type" value="{target_type}">
+      <input type="hidden" name="target_id" value="{target_id}">
+      <input type="hidden" name="back" value="{esc(back)}">
+      <label>Reason</label><select name="reason">
+      <option>Spam</option><option>Inappropriate</option><option>Inaccurate</option><option>Other</option>
+      </select><button type="submit">Send report</button></form></div>"""
+    return page("Crew Lounge", user, body)
+
+
+@app.route("/lounge/moderation")
+@login_required
+def lounge_moderation():
+    user = current_user()
+    db = get_db()
+    items = _lg_reported_items(db)
+    if not items:
+        listing = '<p class="muted">Nothing waiting for review.</p>'
+    else:
+        rows = []
+        for i in items:
+            status = "Hidden (3+ reports)" if i["hidden"] else "Visible"
+            reasons = esc(", ".join(sorted(set(i["reasons"]))))
+            remove_btn = ""
+            if not i["hidden"]:
+                remove_btn = (
+                    f'<form method="post" action="/lounge/moderation/remove" class="lg-act-form">'
+                    f'<input type="hidden" name="target_type" value="{i["target_type"]}">'
+                    f'<input type="hidden" name="target_id" value="{i["target_id"]}">'
+                    '<button type="submit" class="lg-act">Remove content</button></form>')
+            rows.append(
+                f'<div class="lg-mod-item"><div class="lg-mod-item-head">'
+                f'<span class="lg-mod-count">{i["n"]}</span>'
+                f'<strong>{esc(i["label"])}</strong></div>'
+                f'<p class="muted">{esc(i["target_type"])} by {esc(i["author"])} · '
+                f'{status}<br>Reasons: {reasons}</p>'
+                f'<div class="lg-actions">{remove_btn}'
+                f'<form method="post" action="/lounge/moderation/dismiss" class="lg-act-form">'
+                f'<input type="hidden" name="target_type" value="{i["target_type"]}">'
+                f'<input type="hidden" name="target_id" value="{i["target_id"]}">'
+                '<button type="submit" class="lg-act">Dismiss report</button></form>'
+                '</div></div>')
+        listing = "".join(rows)
+    body = ('<p class="lg-back"><a href="/lounge">← Back to the Crew Lounge</a></p>'
+            '<div class="card"><h2>Moderation queue</h2>'
+            '<p class="muted">Reported content, kept light: remove it, or '
+            'dismiss the report.</p>' + listing + '</div>')
+    return page("Crew Lounge", user, body)
+
+
+@app.route("/lounge/moderation/remove", methods=["POST"])
+@login_required
+def lounge_moderation_remove():
+    user = current_user()
+    db = get_db()
+    target_type = request.form.get("target_type", "")
+    target_id = request.form.get("target_id", type=int)
+    if target_type in ("discussion", "comment") and target_id:
+        tbl = ("lounge_discussions" if target_type == "discussion"
+               else "lounge_comments")
+        db.execute(f"UPDATE {tbl} SET hidden = 1 WHERE id = ?", (target_id,))
+        db.execute("DELETE FROM lounge_reports WHERE target_type=? AND target_id=?",
+                   (target_type, target_id))
+        db.commit()
+    return redirect(url_for("lounge_moderation"))
+
+
+@app.route("/lounge/moderation/dismiss", methods=["POST"])
+@login_required
+def lounge_moderation_dismiss():
+    user = current_user()
+    db = get_db()
+    target_type = request.form.get("target_type", "")
+    target_id = request.form.get("target_id", type=int)
+    if target_type in ("discussion", "comment") and target_id:
+        db.execute("DELETE FROM lounge_reports WHERE target_type=? AND target_id=?",
+                   (target_type, target_id))
+        db.commit()
+    return redirect(url_for("lounge_moderation"))
+
+
+@app.route("/lounge/airport-lookup")
+@login_required
+def lounge_airport_lookup():
+    """Airport matches for the lounge airport fields — the same bundled
+    dataset and K-prefix normalization as check-in."""
+    q = (request.args.get("q", "") or "").strip().upper()
+    exact = None
+    canon = _lg_canon_airport(q) if len(q) >= 3 else None
+    if canon:
+        exact = {"code": canon, "display": _lg_airport_display(canon)}
+    results = []
+    if len(q) >= 2:
+        seen = set()
+        ql = q.lower()
+        for code, (lat, lon, city, name) in AIRPORT_COORDS.items():
+            c = _lg_canon_airport(code)
+            if not c or c in seen:
+                continue
+            if (code.startswith(q) or c.startswith(q)
+                    or ql in city.lower() or ql in name.lower()):
+                seen.add(c)
+                results.append({"code": c, "name": AIRPORT_COORDS[c][3],
+                                "city": AIRPORT_COORDS[c][2],
+                                "state": airport_state(c),
+                                "display": _lg_airport_display(c)})
+            if len(results) >= 8:
+                break
+    return jsonify({"exact": exact, "results": results})
+
+
+@app.route("/lounge-photo/<int:photo_id>")
+def lounge_photo(photo_id):
+    row = get_db().execute("SELECT data FROM lounge_photos WHERE id=?",
+                           (photo_id,)).fetchone()
+    if not row:
+        return "Not found", 404
+    return Response(base64.b64decode(row["data"]), mimetype="image/jpeg")
+
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "stale-checkin-sweep":
