@@ -12277,6 +12277,13 @@ def _lg_topic_card(db, d, viewer, from_lounge_id, lounges_by_id, full=False):
             actions += (f'<a class="lg-act lg-report-link" href="/lounge/report?'
                         f'target_type=discussion&target_id={d["id"]}&'
                         f'back={urllib.parse.quote(back, safe="")}">Report</a>')
+        if full and _is_admin(viewer):
+            actions += (
+                f'<form method="post" action="/lounge/topic/{d["id"]}/delete" '
+                f'class="lg-act-form" onsubmit="return confirm(\'Delete this '
+                f'topic and all of its comments permanently? The lounge and '
+                f'its other discussions stay. This cannot be undone.\')">'
+                f'<button type="submit" class="lg-act lg-act-danger">Delete topic</button></form>')
     else:
         actions = (
             f'<a class="lg-act" href="/register">♥ {d["like_count"]}</a>'
@@ -13068,6 +13075,35 @@ def _lg_delete_comment(db, comment_id):
     db.execute("DELETE FROM lounge_comments WHERE id = ?", (comment_id,))
 
 
+def _lg_delete_discussion(db, discussion_id):
+    """Delete one discussion and everything that belongs to it: its
+    comments (and their likes and reports), its own likes, bookmarks,
+    discussion-follows, reports and photos — the same per-discussion
+    cleanup _lg_delete_lounge performs for a lounge's discussions. The
+    lounge and its other discussions are untouched; a topic that
+    cross-appeared in an airport lounge by tag simply disappears from
+    there too, because the discussion itself is gone."""
+    own_comments = ("(SELECT id FROM lounge_comments WHERE discussion_id = ?)")
+    db.execute("DELETE FROM lounge_photos WHERE discussion_id = ?",
+               (discussion_id,))
+    db.execute(f"DELETE FROM lounge_likes WHERE target_type = 'comment' "
+               f"AND target_id IN {own_comments}", (discussion_id,))
+    db.execute("DELETE FROM lounge_likes WHERE target_type = 'discussion' "
+               "AND target_id = ?", (discussion_id,))
+    db.execute(f"DELETE FROM lounge_reports WHERE target_type = 'comment' "
+               f"AND target_id IN {own_comments}", (discussion_id,))
+    db.execute("DELETE FROM lounge_reports WHERE target_type = 'discussion' "
+               "AND target_id = ?", (discussion_id,))
+    db.execute("DELETE FROM lounge_bookmarks WHERE discussion_id = ?",
+               (discussion_id,))
+    db.execute("DELETE FROM lounge_discussion_follows "
+               "WHERE discussion_id = ?", (discussion_id,))
+    db.execute("DELETE FROM lounge_comments WHERE discussion_id = ?",
+               (discussion_id,))
+    db.execute("DELETE FROM lounge_discussions WHERE id = ?",
+               (discussion_id,))
+
+
 @app.route("/lounge/comment/<int:comment_id>/delete", methods=["POST"])
 @login_required
 def lounge_comment_delete(comment_id):
@@ -13086,6 +13122,23 @@ def lounge_comment_delete(comment_id):
     if back.startswith(f"/lounge/topic/{discussion_id}"):
         return redirect(back + "#lgComments")
     return redirect(f"/lounge/topic/{discussion_id}#lgComments")
+
+
+@app.route("/lounge/topic/<int:discussion_id>/delete", methods=["POST"])
+@login_required
+def lounge_topic_delete(discussion_id):
+    user = current_user()
+    if not _is_admin(user):
+        abort(403)
+    db = get_db()
+    row = db.execute("SELECT lounge_id FROM lounge_discussions WHERE id = ?",
+                     (discussion_id,)).fetchone()
+    if not row:
+        return redirect(url_for("lounge_home"))
+    lounge_id = row["lounge_id"]
+    _lg_delete_discussion(db, discussion_id)
+    db.commit()
+    return redirect(f"/lounge/{lounge_id}")
 
 
 @app.route("/lounge/topic/<int:discussion_id>/bookmark", methods=["POST"])
