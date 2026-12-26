@@ -12277,7 +12277,7 @@ def _lg_topic_card(db, d, viewer, from_lounge_id, lounges_by_id, full=False):
             actions += (f'<a class="lg-act lg-report-link" href="/lounge/report?'
                         f'target_type=discussion&target_id={d["id"]}&'
                         f'back={urllib.parse.quote(back, safe="")}">Report</a>')
-        if full and _is_admin(viewer):
+        if _is_admin(viewer):
             actions += (
                 f'<form method="post" action="/lounge/topic/{d["id"]}/delete" '
                 f'class="lg-act-form" onsubmit="return confirm(\'Delete this '
