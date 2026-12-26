@@ -2665,6 +2665,10 @@ html.light .rev-done{color:#8fe388}
 .lg-head-actions .lg-primary{flex:0 1 auto;min-width:0}
 .lg-head-actions .lg-follow-form{display:flex;flex:0 1 auto;min-width:0}
 @media(max-width:600px){.lg-head-actions .lg-primary{flex:1 1 0}.lg-head-actions .lg-follow-form{flex:1.3 1 0}.lg-head-actions .lg-ghost{flex:1}.lg-head-actions>.lg-ghost{flex:1.3 1 0}.lg-head-actions .lg-primary,.lg-head-actions .lg-ghost{font-size:13px;padding-left:8px;padding-right:8px;white-space:nowrap}}
+.lg-admin-row{margin-top:10px}
+.lg-remove-form{margin:0}
+.lg-remove-btn{background:transparent;border:1px solid rgba(248,113,113,.45);color:#f87171;border-radius:12px;padding:9px 14px;font-weight:600;font-size:13.5px;cursor:pointer;min-height:40px;box-sizing:border-box;width:auto}
+html.light .lg-remove-btn{color:#b91c1c;border-color:rgba(185,28,28,.45)}
 .lg-head-tools{border-top:1px solid rgba(140,200,255,.18);margin-top:14px;padding-top:14px}
 .lg-search input{margin:0}
 .lg-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
@@ -12323,6 +12327,15 @@ def _lg_header_html(db, lounge, viewer, sort, q):
     else:
         start_btn = '<a class="lg-primary" href="/register">Start a discussion</a>'
         fol_btn = '<a class="lg-ghost" href="/register">Follow this lounge</a>'
+    rm_row = ""
+    if viewer and _is_admin(viewer):
+        rm_row = (
+            f'<div class="lg-admin-row"><form method="post" '
+            f'action="/lounge/{lounge["id"]}/remove" class="lg-remove-form" '
+            f'onsubmit="return confirm(\'Remove this lounge and all of its '
+            f'discussions permanently? This cannot be undone.\')">'
+            f'<button type="submit" class="lg-remove-btn">Remove lounge</button>'
+            f'</form></div>')
     tabs = []
     for key, label in LOUNGE_SORTS:
         if not viewer and key in ("following", "saved"):
@@ -12346,6 +12359,7 @@ def _lg_header_html(db, lounge, viewer, sort, q):
         f'<div class="lg-stat"><div class="lg-stat-n">{st["comments"]}</div>'
         f'<div class="lg-stat-l">Comments</div></div></div>'
         f'<div class="lg-head-actions">{start_btn}{fol_btn}</div>'
+        f'{rm_row}'
         f'<div class="lg-head-tools">'
         f'<form method="get" action="/lounge/{lounge["id"]}" class="lg-search">'
         f'<input type="hidden" name="sort" value="{esc(sort)}">'
@@ -12982,6 +12996,52 @@ def lounge_follow_discussion(discussion_id):
                    "VALUES (?,?)", (user["id"], discussion_id))
     db.commit()
     return redirect(request.form.get("back") or url_for("lounge_home"))
+
+
+def _lg_delete_lounge(db, lounge_id):
+    """Delete a lounge and everything that belongs to it. Only rows owned
+    by this lounge (discussions with lounge_id = this lounge, and their
+    comments, photos, likes, bookmarks, follows and reports) are touched:
+    discussions from other lounges that merely cross-appear here through
+    an airport tag belong to their own lounge and are left alone."""
+    own = "(SELECT id FROM lounge_discussions WHERE lounge_id = ?)"
+    own_comments = ("(SELECT id FROM lounge_comments WHERE discussion_id IN "
+                    + own + ")")
+    db.execute(f"DELETE FROM lounge_photos WHERE discussion_id IN {own}",
+               (lounge_id,))
+    db.execute(f"DELETE FROM lounge_likes WHERE target_type = 'comment' "
+               f"AND target_id IN {own_comments}", (lounge_id,))
+    db.execute(f"DELETE FROM lounge_likes WHERE target_type = 'discussion' "
+               f"AND target_id IN {own}", (lounge_id,))
+    db.execute(f"DELETE FROM lounge_reports WHERE target_type = 'comment' "
+               f"AND target_id IN {own_comments}", (lounge_id,))
+    db.execute(f"DELETE FROM lounge_reports WHERE target_type = 'discussion' "
+               f"AND target_id IN {own}", (lounge_id,))
+    db.execute(f"DELETE FROM lounge_bookmarks WHERE discussion_id IN {own}",
+               (lounge_id,))
+    db.execute(f"DELETE FROM lounge_discussion_follows "
+               f"WHERE discussion_id IN {own}", (lounge_id,))
+    db.execute(f"DELETE FROM lounge_comments WHERE discussion_id IN {own}",
+               (lounge_id,))
+    db.execute("DELETE FROM lounge_discussions WHERE lounge_id = ?",
+               (lounge_id,))
+    db.execute("DELETE FROM lounge_follows WHERE lounge_id = ?", (lounge_id,))
+    db.execute("DELETE FROM lounges WHERE id = ?", (lounge_id,))
+
+
+@app.route("/lounge/<int:lounge_id>/remove", methods=["POST"])
+@login_required
+def lounge_remove(lounge_id):
+    user = current_user()
+    if not _is_admin(user):
+        abort(403)
+    db = get_db()
+    lounge = db.execute("SELECT id FROM lounges WHERE id = ?",
+                        (lounge_id,)).fetchone()
+    if lounge:
+        _lg_delete_lounge(db, lounge_id)
+        db.commit()
+    return redirect(url_for("lounge_home"))
 
 
 @app.route("/lounge/<int:lounge_id>/follow", methods=["POST"])
