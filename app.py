@@ -4964,6 +4964,7 @@ html.light a.btn-primary, html.light a.btn-hero { color: #fff; }
 .btn-hero:hover { background: var(--blue-dark); }
 .btn-ghost { background: transparent; color: #fff; border: 1.5px solid rgba(255,255,255,.55); padding: 13px 24px; font-size: 1.05rem; }
 .btn-ghost:hover { border-color: #fff; }
+html.light .btn-ghost { color: #fff; }
 .btn-sm { padding: 8px 16px; font-size: .92rem; }
 
 /* ---------- hero ---------- */
