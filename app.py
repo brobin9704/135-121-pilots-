@@ -12332,7 +12332,8 @@ def _lg_selector_html(db, viewer, selected_id):
         star = "★" if l["id"] in followed else "☆"
         if viewer:
             star_html = (f'<form method="post" action="/lounge/{l["id"]}/follow" '
-                         f'class="lg-star-form"><button type="submit" '
+                         f'class="lg-star-form"><input type="hidden" name="from" '
+                         f'value="selector"><button type="submit" '
                          f'class="lg-star{" on" if l["id"] in followed else ""}" '
                          f'title="Follow this lounge">{star}</button></form>')
         else:
@@ -12705,6 +12706,47 @@ LG_SCROLL_JS = """
 })();
 </script>"""
 
+LG_STAR_JS = """
+<script>
+/* Selector star: tapping the star on a lounge row only toggles the
+   follow — it must never open the lounge. The star's form is fetched
+   in place and the star flips where it sits; the reader stays on the
+   selector list. (The form also carries a from=selector marker, so
+   if this script is unavailable the follow route returns to the
+   plain selector view instead of landing inside the lounge.) */
+(function(){
+  /* A star tap never reaches the row's lounge-switch handler. */
+  document.addEventListener('click', function(e){
+    if(e.target && e.target.closest && e.target.closest('button.lg-star'))
+      e.stopPropagation();
+  }, true);
+  if(!window.fetch) return;
+  document.addEventListener('submit', function(e){
+    var f = e.target;
+    if(!f || !f.classList || !f.classList.contains('lg-star-form')) return;
+    e.preventDefault();
+    var btn = f.querySelector('button.lg-star');
+    fetch(f.getAttribute('action'), {method:'POST', body:new FormData(f),
+      credentials:'same-origin'})
+      .then(function(r){ if(!r.ok) throw new Error('bad'); return r.text(); })
+      .then(function(){
+        if(!btn) return;
+        var on = btn.classList.toggle('on');
+        btn.textContent = on ? '★' : '☆';
+        /* If this lounge is the one open in the main column, keep its
+           header Follow button in step with the star. */
+        var m = (f.getAttribute('action') || '').match(/\\/lounge\\/(\\d+)\\/follow/);
+        var hf = document.querySelector('form.lg-follow-form');
+        if(m && hf && hf.getAttribute('action') === '/lounge/' + m[1] + '/follow'){
+          var hb = hf.querySelector('button');
+          if(hb) hb.textContent = on ? 'Following this lounge ✓' : 'Follow this lounge';
+        }
+      })
+      .catch(function(){ f.submit(); });
+  });
+})();
+</script>"""
+
 
 def _lounge_public_page(inner, flash=None):
     """Logged-out preview chrome: wordmark + Sign in / Create account (no
@@ -12772,6 +12814,7 @@ def _lounge_page(user, lounge_id=None, sort="latest", q="", overlay=None,
             f'<aside class="lg-rail-right">{rails}</aside></div>')
     body += LG_SWAP_JS
     body += LG_SCROLL_JS
+    body += LG_STAR_JS
     if user:
         body += _lg_overlays_html(db, selected, form, err, overlay)
         return page("Crew Lounge", user, body, flash=flash)
@@ -13232,6 +13275,10 @@ def lounge_follow_lounge(lounge_id):
         db.execute("INSERT INTO lounge_follows (user_id, lounge_id) VALUES (?,?)",
                    (user["id"], lounge_id))
     db.commit()
+    if request.form.get("from") == "selector":
+        # Star tap in the selector list: toggle only — go back to the
+        # plain selector view, never into the lounge itself.
+        return redirect(url_for("lounge_home"))
     return redirect(url_for("lounge_home", lounge_id=lounge_id))
 
 
