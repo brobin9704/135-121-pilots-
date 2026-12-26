@@ -2604,7 +2604,7 @@ html.light .rev-done{color:#8fe388}
 .lg-main{min-width:0}
 .lg-main .card:first-child{margin-top:0}
 @media(max-width:1020px){.lg-layout{grid-template-columns:minmax(0,1fr)}}
-.lg-group-title{font-size:.98rem;font-weight:600;letter-spacing:.08em;margin:4px 0 10px;color:#fff;font-family:'Poppins','Manrope',system-ui,sans-serif}
+.lg-group-title{font-size:20px;font-weight:600;letter-spacing:.08em;margin:4px 0 10px;color:#fff;font-family:'Poppins','Manrope',system-ui,sans-serif}
 .lg-lounge-row{display:flex;align-items:center;gap:6px;border:1px solid rgba(140,200,255,.25);border-radius:14px;padding:6px;margin-bottom:8px}
 .lg-lounge-row.on{background:rgba(79,195,255,.12)}
 .lg-lounge-link{flex:1;display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit;min-width:0;padding:4px 2px}
