@@ -846,6 +846,15 @@ def init_db():
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_premium INTEGER NOT NULL DEFAULT 0")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_group_create INTEGER NOT NULL DEFAULT 0")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_friend_alert_push INTEGER NOT NULL DEFAULT 0")
+            cur.execute("SELECT 1 FROM information_schema.columns WHERE "
+                        "table_name='users' AND column_name='premium_lounge_moderator'")
+            _lg_mod_new = cur.fetchone() is None
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_lounge_moderator INTEGER NOT NULL DEFAULT 0")
+            if _lg_mod_new:
+                # One-time default, applied only when the column is
+                # first added: the owner (user 1) starts with the Crew
+                # Lounge moderator option on; everyone else is off.
+                cur.execute("UPDATE users SET premium_lounge_moderator = 1 WHERE id = 1")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_crew_lounge INTEGER NOT NULL DEFAULT 0")
             cur.execute("ALTER TABLE messages ADD COLUMN IF NOT EXISTS is_voice INTEGER NOT NULL DEFAULT 0")
             cur.execute("ALTER TABLE messages ADD COLUMN IF NOT EXISTS duration REAL")
@@ -925,6 +934,14 @@ def init_db():
             pass  # column already exists
         try:
             db.execute("ALTER TABLE users ADD COLUMN premium_crew_lounge INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass  # column already exists
+        try:
+            db.execute("ALTER TABLE users ADD COLUMN premium_lounge_moderator INTEGER NOT NULL DEFAULT 0")
+            # One-time default, applied only when the column is first
+            # added: the owner (user 1) starts with the Crew Lounge
+            # moderator option on; everyone else is off.
+            db.execute("UPDATE users SET premium_lounge_moderator = 1 WHERE id = 1")
         except sqlite3.OperationalError:
             pass  # column already exists
         for _tbl in ("messages", "group_messages"):
@@ -1010,6 +1027,9 @@ PREMIUM_OPTIONS = [
     {"key": "friend_alert_push", "label": "Friend arrival push",
      "subtext": "Friend check-in alerts as a push \u2014 email only if no push route",
      "column": "premium_friend_alert_push"},
+    {"key": "lounge_moderator", "label": "Crew Lounge moderator",
+     "subtext": "Review reported lounge content \u2014 remove it or dismiss the reports",
+     "column": "premium_lounge_moderator"},
 ]
 PREMIUM_OPTION_KEYS = {o["key"]: o for o in PREMIUM_OPTIONS}
 
@@ -1027,6 +1047,17 @@ def _can_create_groups(user):
     messages only. Membership in a group is never gated: anyone added
     can read and post."""
     return _premium_on(user, PREMIUM_OPTION_KEYS["group_create"])
+
+
+def _can_moderate_lounge(user):
+    """Crew Lounge moderation (the queue, Remove, Dismiss): the site
+    owner always can; any other member only while their 'Crew Lounge
+    moderator' Premium option is switched on. Reporting content stays
+    open to every member and is not gated by this."""
+    if not user:
+        return False
+    return _is_admin(user) or _premium_on(
+        user, PREMIUM_OPTION_KEYS["lounge_moderator"])
 
 
 
@@ -12322,8 +12353,6 @@ def _lg_header_html(db, lounge, viewer, sort, q):
 
 
 def _lg_rails_html(db, viewer):
-    mod_items = _lg_reported_items(db)
-    mod_open = len([i for i in mod_items if not i["hidden"]])
     pref_rows = []
     for key, label, _default in LOUNGE_PREF_DEFS:
         on = _lg_pref(db, viewer["id"], key)
@@ -12333,13 +12362,18 @@ def _lg_rails_html(db, viewer):
             f'<input type="hidden" name="pref_key" value="{key}">'
             f'<input type="checkbox" name="enabled" value="1" '
             f'{"checked" if on else ""} onchange="this.form.submit()"></form>')
-    return (
+    rails = (
         '<div class="card lg-rail-card"><h3>Notification preferences</h3>'
-        + "".join(pref_rows) + '</div>'
-        '<div class="card lg-rail-card"><h3>Moderation</h3>'
-        f'<div class="lg-mod-row"><span class="lg-mod-count">{mod_open}</span>'
-        '<span>Reported content waiting for review</span></div>'
-        '<a class="ghost-btn lg-mod-btn" href="/lounge/moderation">Open moderation queue</a></div>')
+        + "".join(pref_rows) + '</div>')
+    if _can_moderate_lounge(viewer):
+        mod_items = _lg_reported_items(db)
+        mod_open = len([i for i in mod_items if not i["hidden"]])
+        rails += (
+            '<div class="card lg-rail-card"><h3>Moderation</h3>'
+            f'<div class="lg-mod-row"><span class="lg-mod-count">{mod_open}</span>'
+            '<span>Reported content waiting for review</span></div>'
+            '<a class="ghost-btn lg-mod-btn" href="/lounge/moderation">Open moderation queue</a></div>')
+    return rails
 
 
 def _lg_overlays_html(db, selected, form, err, overlay):
@@ -13043,6 +13077,8 @@ def lounge_report():
 @login_required
 def lounge_moderation():
     user = current_user()
+    if not _can_moderate_lounge(user):
+        abort(403)
     db = get_db()
     items = _lg_reported_items(db)
     if not items:
@@ -13083,6 +13119,8 @@ def lounge_moderation():
 @login_required
 def lounge_moderation_remove():
     user = current_user()
+    if not _can_moderate_lounge(user):
+        abort(403)
     db = get_db()
     target_type = request.form.get("target_type", "")
     target_id = request.form.get("target_id", type=int)
@@ -13100,6 +13138,8 @@ def lounge_moderation_remove():
 @login_required
 def lounge_moderation_dismiss():
     user = current_user()
+    if not _can_moderate_lounge(user):
+        abort(403)
     db = get_db()
     target_type = request.form.get("target_type", "")
     target_id = request.form.get("target_id", type=int)
