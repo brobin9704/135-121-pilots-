@@ -5070,6 +5070,7 @@ html.light .place-card { box-shadow: 0 6px 18px rgba(10, 34, 57, .10); }
 /* features */
 .feats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
 .feat { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; }
+a.feat { display: block; text-decoration: none; color: inherit; }
 .feat .fic { width: 42px; height: 42px; border-radius: 12px; background: var(--bg-soft); color: var(--sky); display: grid; place-items: center; margin-bottom: 12px; }
 html.light .feat .fic { color: var(--blue-dark); }
 .feat h3 { margin: 0 0 6px; font-size: 1rem; }
@@ -5149,6 +5150,7 @@ _LANDING_BEACON_JS = """<script>
   }
   bind(".ld-cta-primary", "register");
   bind(".ld-cta-secondary", "signin");
+  bind(".ld-cta-lounge", "lounge");
   function send(){
     if (sent) return; sent = true;
     try {
@@ -5601,11 +5603,11 @@ def landing_page():
           <h3>Messages &amp; voice notes</h3>
           <p>Message friends one-to-one or in crew group chats \u2014 text or voice, whichever's faster on the go.</p>
         </div>
-        <div class="feat">
+        <a class="feat ld-cta-lounge" href="/lounge">
           <div class="fic"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
-          <h3>Crew group chats</h3>
-          <p>Spin up a group for the crew on your trip \u2014 dinner plans, van times and gate changes, all in one thread.</p>
-        </div>
+          <h3>Crew Lounge</h3>
+          <p>Talk shop with crew between flights \u2014 lounges by topic and by airport, from commuting and crashpads to where to eat on the layover.</p>
+        </a>
       </div>
     </div>
   </section>
@@ -5678,7 +5680,7 @@ def landing_beacon():
     """Receives the landing page's time-on-page beacon (see
     _LANDING_BEACON_JS). Public by design — the landing page is the
     logged-out front door — so the payload is parsed leniently and
-    clamped hard: duration 0..1 hour, CTA one of the two front doors,
+    clamped hard: duration 0..1 hour, CTA one of the tracked values,
     user agent truncated. One row per visit in landing_visits."""
     try:
         data = request.get_json(force=True) or {}
@@ -5690,7 +5692,7 @@ def landing_beacon():
         duration = 0
     duration = max(0, min(duration, 3600000))
     cta = data.get("to")
-    if cta not in ("register", "signin"):
+    if cta not in ("register", "signin", "lounge"):
         cta = None
     ua = (request.headers.get("User-Agent") or "")[:400]
     db = get_db()
@@ -6121,9 +6123,10 @@ def admin():
                         else (lv_durs[lv_mid - 1] + lv_durs[lv_mid]) / 2)
         lv_reg = sum(1 for r in lv_rows if r["cta"] == "register")
         lv_sign = sum(1 for r in lv_rows if r["cta"] == "signin")
+        lv_lounge = sum(1 for r in lv_rows if r["cta"] == "lounge")
         beacon_line = (f'<p class="muted" style="font-size:13px">Time on page (beacon, last 7 days): '
                        f'{n_lv} timed visit{"s" if n_lv != 1 else ""} \u00b7 median {lv_median_ms / 1000:.1f}s \u00b7 '
-                       f'clicked Create account {lv_reg} \u00b7 Sign in {lv_sign}</p>')
+                       f'clicked Create account {lv_reg} \u00b7 Sign in {lv_sign} \u00b7 Crew Lounge {lv_lounge}</p>')
     else:
         beacon_line = ('<p class="muted" style="font-size:13px">Time on page (beacon, last 7 days): '
                        'no timed visits yet</p>')
