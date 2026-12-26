@@ -12507,6 +12507,67 @@ if(ctLounge){
 }
 </script>"""
 
+LG_SWAP_JS = """
+<script>
+/* Lounge switching without a full page reload. Selecting a lounge used to
+   load a whole new page, and on the phone (app WebView) the old and new
+   pages painted over each other mid-load — the lounge header flickered and
+   ghosted on every switch. Now the click fetches the target page and swaps
+   only the .lg-main column (header card + feed) in a single DOM write, so
+   the header changes in one clean paint; the selector, topbar and scroll
+   position never repaint. Any failure falls back to a normal navigation. */
+(function(){
+  if(!window.fetch || !window.DOMParser || !(window.history && history.pushState)) return;
+  var mainEl = document.querySelector('.lg-main');
+  if(!mainEl) return;
+  var currentPath = location.pathname;
+  function syncCreateForm(id){
+    var sel = document.getElementById('ctLounge');
+    if(!sel) return;
+    var ap = document.getElementById('ctAirport');
+    if(ap){ ap.value = '';
+      var m = document.getElementById('ctAirportMatch'); if(m) m.textContent = '';
+      var s = document.getElementById('ctAirportSuggest'); if(s) s.innerHTML = '';
+      var e = document.getElementById('ctAirportErr'); if(e) e.style.display = 'none'; }
+    if(id){ sel.value = id; sel.dispatchEvent(new Event('change')); }
+  }
+  function swapTo(url, push){
+    fetch(url, {credentials:'same-origin'})
+      .then(function(r){ if(!r.ok) throw new Error('bad'); return r.text(); })
+      .then(function(html){
+        var doc = new DOMParser().parseFromString(html, 'text/html');
+        var nm = doc.querySelector('.lg-main');
+        if(!nm) throw new Error('bad');
+        mainEl.innerHTML = nm.innerHTML;
+        var path = url.split('?')[0];
+        document.querySelectorAll('.lg-lounge-row').forEach(function(row){
+          var a = row.querySelector('a.lg-lounge-link');
+          row.classList.toggle('on', !!a && a.getAttribute('href') === path);
+        });
+        if(doc.title) document.title = doc.title;
+        var m = path.match(/\\/lounge\\/(\\d+)/);
+        syncCreateForm(m ? m[1] : null);
+        currentPath = path;
+        if(push) history.pushState({lounge:path}, '', url);
+      })
+      .catch(function(){ window.location.href = url; });
+  }
+  document.addEventListener('click', function(e){
+    if(e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var a = (e.target && e.target.closest) ? e.target.closest('a.lg-lounge-link') : null;
+    if(!a) return;
+    var href = a.getAttribute('href');
+    if(!href) return;
+    e.preventDefault();
+    if(href !== currentPath) swapTo(href, true);
+  });
+  window.addEventListener('popstate', function(e){
+    if(e.state && e.state.lounge) swapTo(e.state.lounge, false);
+    else window.location.reload();
+  });
+})();
+</script>"""
+
 
 def _lounge_public_page(inner, flash=None):
     """Logged-out preview chrome: wordmark + Sign in / Create account (no
@@ -12570,6 +12631,7 @@ def _lounge_page(user, lounge_id=None, sort="latest", q="", overlay=None,
     body = (f'<div class="lg-layout"><aside class="lg-rail-left">{selector}</aside>'
             f'<div class="lg-main">{main}</div>'
             f'<aside class="lg-rail-right">{rails}</aside></div>')
+    body += LG_SWAP_JS
     if user:
         body += _lg_overlays_html(db, selected, form, err, overlay)
         return page("Crew Lounge", user, body, flash=flash)
