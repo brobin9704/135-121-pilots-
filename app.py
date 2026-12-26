@@ -2730,6 +2730,8 @@ html.light .lg-remove-btn{color:#C62828;border-color:rgba(198,40,40,.45)}
 .lg-comment .lg-topic-body{font-size:14px;margin:4px 0 2px 40px}
 .lg-comment .lg-actions{border-top:0;padding-top:4px;margin:2px 0 0 40px}
 .lg-comment .lg-act{min-height:32px;padding:5px 11px;font-size:13px}
+.lg-act-danger{color:var(--danger);border-color:rgba(248,113,113,.45)}
+html.light .lg-act-danger{color:#C62828;border-color:rgba(198,40,40,.45)}
 .lg-comment-empty{margin-left:26px}
 @media(max-width:600px){.lg-comment{margin-left:14px}.lg-comment .lg-topic-body{margin-left:37px}.lg-comment .lg-actions{margin-left:37px}.lg-comment-empty{margin-left:14px}}
 .lg-back{margin:2px 0 10px}
@@ -12861,6 +12863,14 @@ def lounge_topic(discussion_id):
                     f'<a class="lg-act lg-report-link" href="/lounge/report?'
                     f'target_type=comment&target_id={cd["id"]}&'
                     f'back={urllib.parse.quote(back_url, safe="")}">Report</a>')
+            if _is_admin(user):
+                c_actions += (
+                    f'<form method="post" action="/lounge/comment/{cd["id"]}/delete" '
+                    f'class="lg-act-form" onsubmit="return confirm(\'Delete this '
+                    f'comment permanently? Only this comment is removed — the '
+                    f'discussion and lounge stay. This cannot be undone.\')">'
+                    f'<input type="hidden" name="back" value="{back_url}">'
+                    f'<button type="submit" class="lg-act lg-act-danger">Delete</button></form>')
         else:
             c_actions = f'<a class="lg-act" href="/register">♥ {cd["like_count"]}</a>'
         comment_html.append(
@@ -13044,6 +13054,38 @@ def lounge_like_comment(comment_id):
                    "VALUES (?, 'comment', ?)", (user["id"], comment_id))
     db.commit()
     return redirect(request.form.get("back") or url_for("lounge_home"))
+
+
+def _lg_delete_comment(db, comment_id):
+    """Delete one comment and the rows that belong to it (its likes and
+    the reports filed against it). The discussion, its other comments
+    and the lounge are untouched. Lounge photos hang off discussions,
+    not comments, so there are no comment photo rows to clean up."""
+    db.execute("DELETE FROM lounge_likes WHERE target_type = 'comment' "
+               "AND target_id = ?", (comment_id,))
+    db.execute("DELETE FROM lounge_reports WHERE target_type = 'comment' "
+               "AND target_id = ?", (comment_id,))
+    db.execute("DELETE FROM lounge_comments WHERE id = ?", (comment_id,))
+
+
+@app.route("/lounge/comment/<int:comment_id>/delete", methods=["POST"])
+@login_required
+def lounge_comment_delete(comment_id):
+    user = current_user()
+    if not _is_admin(user):
+        abort(403)
+    db = get_db()
+    row = db.execute("SELECT discussion_id FROM lounge_comments WHERE id = ?",
+                     (comment_id,)).fetchone()
+    if not row:
+        return redirect(url_for("lounge_home"))
+    discussion_id = row["discussion_id"]
+    _lg_delete_comment(db, comment_id)
+    db.commit()
+    back = request.form.get("back") or ""
+    if back.startswith(f"/lounge/topic/{discussion_id}"):
+        return redirect(back + "#lgComments")
+    return redirect(f"/lounge/topic/{discussion_id}#lgComments")
 
 
 @app.route("/lounge/topic/<int:discussion_id>/bookmark", methods=["POST"])
