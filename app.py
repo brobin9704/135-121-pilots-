@@ -2147,6 +2147,9 @@ html.light{
 --shadow:0 8px 24px rgba(7,27,46,.08);
 }
 :focus-visible{outline:3px solid var(--primary);outline-offset:2px}
+.bf-backrow{margin:12px 0 2px}
+.bf-backbtn{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:7px 14px;border-radius:999px;border:1px solid var(--border);background:var(--card);color:var(--text);font-weight:600;font-size:14px;text-decoration:none}
+.bf-backbtn:hover{background:var(--card-hover)}
 html{-webkit-text-size-adjust:100%;overflow-x:hidden;overflow-x:clip;background:var(--bg)}
 html.light{background:#F4F7FB}
 body{font-family:'Manrope',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:var(--bg);color:var(--text);overflow-x:hidden;overflow-x:clip;-webkit-tap-highlight-color:transparent}
@@ -3383,6 +3386,25 @@ def _menu_html(user, title):
             '<a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></div></div>')
 
 
+# Site-wide back button (Bobby, 2026-12-26): every page except Home gets
+# one, at the top of the content. It walks browser history when the reader
+# arrived from another page on this site, and falls back to "/" (Home when
+# signed in, the landing page when signed out) on a cold open with no
+# in-site history — so it never dead-ends inside the app. Pages whose body
+# already carries a clear contextual back control keep theirs only: the
+# lounge topic view's "Back to <lounge>" (lg-back), the mobile lounge
+# page's "All lounges", the message threads' chevron (mc-back), the admin
+# user page's "Back to admin", the group members page's "Back to the
+# conversation", the auth utility pages' "Back to log in", and the public
+# info pages' _PUBLIC_BACK when signed out.
+BACK_BTN_HTML = ('<div class="bf-backrow"><a class="bf-backbtn" href="/" '
+                 'onclick="if(document.referrer.indexOf(location.origin)===0'
+                 '&&window.history.length>1){window.history.back();return false;}">'
+                 '&larr; Back</a></div>')
+_OWN_BACK_MARKERS = ("lg-back", "mc-back", "← Back", "← All lounges",
+                     "Back to log in", "&larr; Back")
+
+
 def page(title, user, body, flash=None, error=None, chat=False):
     msg = f'<div class="flash">{flash}</div>' if flash else ""
     err = f'<div class="error">{error}</div>' if error else ""
@@ -3422,6 +3444,9 @@ def page(title, user, body, flash=None, error=None, chat=False):
                   '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
                   '<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&family=Poppins:wght@500;600;700;800&display=swap" rel="stylesheet">')
     lock_cls = ' class="chat-lock"' if chat else ""
+    back = ""
+    if title != "Home" and not any(m in body for m in _OWN_BACK_MARKERS):
+        back = BACK_BTN_HTML
     return render_template_string(f"""<!doctype html><html lang="en"{lock_cls}><head>
       <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
       {OG_HEAD}
@@ -3429,7 +3454,7 @@ def page(title, user, body, flash=None, error=None, chat=False):
       {fonts_head}
       <title>{{{{ title }}}} - BtwnFlghts</title><style>{CSS}</style>
       <script>try{{var t=localStorage.getItem('pcc_theme');if(t==='light')document.documentElement.classList.add('light');if(localStorage.getItem('pcc_map_hidden')==='1')document.documentElement.classList.add('hide-resultsmap');}}catch(e){{}}</script>{TZ_JS}</head>
-      <body{lock_cls}><div class="{wrap_cls}">{chrome}{msg}{err}{body}{after}<div class="page-foot" style="text-align:center;color:#7A95AD;font-size:12px;padding:20px 0 28px">© 2026 BtwnFlghts · Version 1.6<div style="font-size:13px;margin-top:6px"><a href="/how-it-works" style="color:#7A95AD">How BtwnFlghts works</a> · <a href="/privacy" style="color:#7A95AD">Privacy</a> · <a href="/terms" style="color:#7A95AD">Terms</a></div></div></div></body></html>""",
+      <body{lock_cls}><div class="{wrap_cls}">{chrome}{back}{msg}{err}{body}{after}<div class="page-foot" style="text-align:center;color:#7A95AD;font-size:12px;padding:20px 0 28px">© 2026 BtwnFlghts · Version 1.6<div style="font-size:13px;margin-top:6px"><a href="/how-it-works" style="color:#7A95AD">How BtwnFlghts works</a> · <a href="/privacy" style="color:#7A95AD">Privacy</a> · <a href="/terms" style="color:#7A95AD">Terms</a></div></div></div></body></html>""",
       title=title)
 
 def esc(s):
@@ -4824,7 +4849,9 @@ def login_page(error=None):
       .reg a{{color:#60B9FF}}
       .error{{background:rgba(248,113,113,.14);border:1px solid #F87171;padding:10px;border-radius:10px;margin:0 0 14px}}
       .notice{{background:rgba(45,212,191,.12);border:1px solid #2DD4BF;padding:10px;border-radius:10px;margin:0 0 14px}}
+      .login-back{{position:fixed;top:14px;left:14px;z-index:5;background:rgba(13,37,56,.88);border:1px solid #2C4A61;color:#F1F5F9;padding:8px 14px;border-radius:999px;font-size:14px;font-weight:600;text-decoration:none}}
       </style></head><body><div class="bg"></div><div class="scrim"></div>
+      <a class="login-back" href="/" onclick="if(document.referrer.indexOf(location.origin)===0&&window.history.length>1){{window.history.back();return false;}}">&larr; Back</a>
       <div class="card"><img class="login-logo logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="login-logo logo-light-img" src="/static/logo-words-light.webp?v=4" alt="BtwnFlghts">
       <p class="tagline">&ldquo;Life Happens Between Flights.&rdquo;</p><p class="tag">BtwnFlghts is where pilots share real layover intel. Check in at your overnight, leave your honest opinion of the hotels and restaurants nearby, and read what other pilots thought before you book, eat, or sleep.</p>
       {note}{err}<form method="post" id="login_form">
