@@ -4537,17 +4537,20 @@ def sitemap_xml():
 @app.route("/how-it-works")
 def how_it_works():
     user = current_user()
-    return page("How BtwnFlghts Works", user, HOW_IT_WORKS_BODY if user else _PUBLIC_BACK + HOW_IT_WORKS_BODY)
+    html = page("How BtwnFlghts Works", user, HOW_IT_WORKS_BODY if user else _PUBLIC_BACK + HOW_IT_WORKS_BODY)
+    return html.replace("</head>", '<link rel="canonical" href="https://btwnflghts.com/how-it-works"></head>', 1)
 
 @app.route("/privacy")
 def privacy():
     user = current_user()
-    return page("Privacy Policy", user, PRIVACY_BODY if user else _PUBLIC_BACK + PRIVACY_BODY)
+    html = page("Privacy Policy", user, PRIVACY_BODY if user else _PUBLIC_BACK + PRIVACY_BODY)
+    return html.replace("</head>", '<link rel="canonical" href="https://btwnflghts.com/privacy"></head>', 1)
 
 @app.route("/terms")
 def terms():
     user = current_user()
-    return page("Terms of Use", user, TERMS_BODY if user else _PUBLIC_BACK + TERMS_BODY)
+    html = page("Terms of Use", user, TERMS_BODY if user else _PUBLIC_BACK + TERMS_BODY)
+    return html.replace("</head>", '<link rel="canonical" href="https://btwnflghts.com/terms"></head>', 1)
 
 # ------------------------------------------------------- device timezone
 # The page shell sets a "tz" cookie from the device clock
