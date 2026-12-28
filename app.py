@@ -3413,6 +3413,14 @@ BACK_BTN_HTML = ('<div class="bf-backrow"><a class="bf-backbtn" href="/" '
                  'onclick="if(document.referrer.indexOf(location.origin)===0'
                  '&&window.history.length>1){window.history.back();return false;}">'
                  '&larr; Back</a></div>')
+# Crew Lounge pages use a plain Home link instead (Bobby, 2026-12-28):
+# opening a lounge pushStates a history entry and "All lounges" adds a
+# full navigation on top, so the history.back() pill on the selector
+# walked back INTO the lounge just left — selector and lounge looped
+# forever and Back never reached Home. The lounge pill always goes
+# Home in one tap; "All lounges" remains the return-to-selector control.
+BACK_BTN_HOME_HTML = ('<div class="bf-backrow"><a class="bf-backbtn" href="/">'
+                      '&larr; Back</a></div>')
 _OWN_BACK_MARKERS = ("lg-back", "mc-back", "← Back",
                      "Back to log in", "&larr; Back")
 
@@ -3458,7 +3466,7 @@ def page(title, user, body, flash=None, error=None, chat=False):
     lock_cls = ' class="chat-lock"' if chat else ""
     back = ""
     if title != "Home" and not any(m in body for m in _OWN_BACK_MARKERS):
-        back = BACK_BTN_HTML
+        back = BACK_BTN_HOME_HTML if title == "Crew Lounge" else BACK_BTN_HTML
     return render_template_string(f"""<!doctype html><html lang="en"{lock_cls}><head>
       <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
       {OG_HEAD}
