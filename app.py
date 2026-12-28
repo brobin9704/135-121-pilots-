@@ -2734,6 +2734,7 @@ html.light .lg-remove-btn{color:#C62828;border-color:rgba(198,40,40,.45)}
 .lg-act{background:var(--accent-soft);border:1px solid var(--border);color:var(--text);border-radius:999px;padding:7px 13px;font-size:14px;font-weight:600;cursor:pointer;text-decoration:none;width:auto;min-height:36px;display:inline-flex;align-items:center;box-sizing:border-box}
 .lg-act.on{background:rgba(212,175,113,.18);border-color:rgba(212,175,113,.55);color:var(--gold)}
 .lg-report-link{margin-left:auto}
+.lg-push{margin-left:auto}
 .lg-comments{display:grid;gap:9px;margin-top:14px;scroll-margin-top:84px}
 .lg-comment{background:var(--card-elev);border:1px solid var(--border);border-radius:12px;padding:10px 12px 8px;margin-left:26px}
 .lg-comment .lg-topic-name{font-size:14px}
@@ -12331,9 +12332,14 @@ def _lg_topic_card(db, d, viewer, from_lounge_id, lounges_by_id, full=False):
                         f'target_type=discussion&target_id={d["id"]}&'
                         f'back={urllib.parse.quote(back, safe="")}">Report</a>')
         if _is_admin(viewer):
+            # Pin Delete topic to the right edge on every card (Bobby,
+            # 2026-12-28): Report carries the auto margin, but it only
+            # renders on other members' topics — on the admin's own topic
+            # the delete form takes the push itself.
+            del_cls = "lg-act-form lg-push" if d["user_id"] == viewer["id"] else "lg-act-form"
             actions += (
                 f'<form method="post" action="/lounge/topic/{d["id"]}/delete" '
-                f'class="lg-act-form" onsubmit="return confirm(\'Delete this '
+                f'class="{del_cls}" onsubmit="return confirm(\'Delete this '
                 f'topic and all of its comments permanently? The lounge and '
                 f'its other discussions stay. This cannot be undone.\')">'
                 f'<button type="submit" class="lg-act lg-act-danger">Delete topic</button></form>')
@@ -12967,9 +12973,10 @@ def lounge_topic(discussion_id):
                     f'target_type=comment&target_id={cd["id"]}&'
                     f'back={urllib.parse.quote(back_url, safe="")}">Report</a>')
             if _is_admin(user):
+                cdel_cls = "lg-act-form lg-push" if cd["user_id"] == user["id"] else "lg-act-form"
                 c_actions += (
                     f'<form method="post" action="/lounge/comment/{cd["id"]}/delete" '
-                    f'class="lg-act-form" onsubmit="return confirm(\'Delete this '
+                    f'class="{cdel_cls}" onsubmit="return confirm(\'Delete this '
                     f'comment permanently? Only this comment is removed — the '
                     f'discussion and lounge stay. This cannot be undone.\')">'
                     f'<input type="hidden" name="back" value="{back_url}">'
