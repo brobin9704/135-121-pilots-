@@ -4644,14 +4644,21 @@ def forgot_password():
                               f"Reset it here (valid 1 hour, one-time use):\n{link}\n\n"
                               "If that wasn't you, just ignore this email.")
             if not sent:
-                return page("Forgot password", None,
-                            '<div class="card"><h2>Forgot password</h2>'
-                            '<p class="error">Could not send the reset email right now. Try again later.</p>'
-                            f'<p><a href="{url_for("login")}">Back to log in</a></p></div>')
-        # Same message whether or not the email is registered.
+                return redirect(url_for("forgot_password", error=1))
+        # Same message whether or not the email is registered. Redirect
+        # (Post/Redirect/Get) so the confirmation is a GET in history —
+        # a page rendered from the POST makes the app WebView die with
+        # ERR_CACHE_MISS when the member navigates back to it.
+        return redirect(url_for("forgot_password", sent=1))
+    if request.args.get("sent"):
         return page("Forgot password", None,
                     '<div class="card"><h2>Check your email</h2>'
                     '<p>If that email is registered, a reset link is on its way (valid 1 hour).</p>'
+                    f'<p><a href="{url_for("login")}">Back to log in</a></p></div>')
+    if request.args.get("error"):
+        return page("Forgot password", None,
+                    '<div class="card"><h2>Forgot password</h2>'
+                    '<p class="error">Could not send the reset email right now. Try again later.</p>'
                     f'<p><a href="{url_for("login")}">Back to log in</a></p></div>')
     return page("Forgot password", None,
                 f"""<div class="card"><h2>Forgot password</h2>
@@ -4678,21 +4685,17 @@ def reset_password(token):
     if request.method == "POST":
         new = request.form.get("new_password", "")
         if len(new) < 8:
-            return page("Reset password", None,
-                        '<div class="card"><h2>Choose a new password</h2>'
-                        '<p class="error">Password must be at least 8 characters.</p>'
-                        '<form method="post"><label>New password</label>'
-                        '<input type="password" name="new_password" required autocomplete="new-password">'
-                        '<button type="submit">Set new password</button></form></div>')
+            return redirect(url_for("reset_password", token=token, error="short"))
         db.execute("UPDATE users SET password_hash=? WHERE id=?",
                    (generate_password_hash(new), row["user_id"]))
         db.execute("DELETE FROM password_resets WHERE id=?", (row["id"],))
         db.commit()
-        return page("Reset password", None,
-                    '<div class="card"><h2>Password updated</h2>'
-                    f'<p><a href="{url_for("login")}">Log in with your new password</a></p></div>')
+        return redirect(url_for("login", reset=1))
+    err = ('<p class="error">Password must be at least 8 characters.</p>'
+           if request.args.get("error") == "short" else "")
     return page("Reset password", None,
-                """<div class="card"><h2>Choose a new password</h2>
+                f"""<div class="card"><h2>Choose a new password</h2>
+                {err}
                 <form method="post"><label>New password (at least 8 characters)</label>
                 <input type="password" name="new_password" required autocomplete="new-password">
                 <button type="submit">Set new password</button></form></div>""")
@@ -4822,7 +4825,8 @@ def resend_verification():
 def login_page(error=None):
     """Full-bleed photo login page. Standalone document, not wrapped in page()."""
     err = f'<div class="error">{error}</div>' if error else ""
-    note = '<div class="notice">Your account has been deleted.</div>' if request.args.get("deleted") else ""
+    note = '<div class="notice">Your account has been deleted.</div>' if request.args.get("deleted") else \
+        ('<div class="notice">Password updated. Log in with your new password.</div>' if request.args.get("reset") else "")
     return render_template_string(f"""<!doctype html><html lang="en"><head>
       <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
       {OG_HEAD}
