@@ -2500,6 +2500,13 @@ html.hide-resultsmap .resultsmap{display:none}
 .ghost-btn{flex:1;background:transparent;border:1px solid var(--border);color:var(--text);border-radius:10px;padding:10px 12px;font-size:15px;font-weight:600;cursor:pointer;text-decoration:none;text-align:center;min-height:44px;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box}
 .ghost-btn:hover{border-color:var(--link)}
 .rev-prompt{margin-top:14px;border:1px solid rgba(212,175,113,.55);background:rgba(212,175,113,.07);border-radius:14px;padding:14px}
+.stale-block{margin-top:14px;border:1px solid rgba(212,175,113,.55);background:rgba(212,175,113,.07);border-radius:14px;padding:14px}
+.stale-title{font-weight:700;font-size:17px;margin:0 0 4px}
+.stale-line{color:var(--muted);margin:0}
+.stale-actions{display:flex;gap:10px;margin-top:10px}
+.stale-actions form{flex:1;display:flex;margin:0}
+.stale-actions form button{flex:1;width:auto}
+.stale-actions .ghost-btn{flex:1}
 .rev-title{color:var(--gold);font-weight:800;font-size:17px}
 .rev-sub{color:var(--text);font-size:14px;margin:5px 0 2px}
 .rev-row{display:flex;justify-content:space-between;align-items:center;gap:10px;background:rgba(7,27,46,.65);border:1px solid var(--border);border-radius:10px;padding:13px 14px;color:#fff;font-weight:700;text-decoration:none;margin-top:10px;min-height:44px;box-sizing:border-box}
@@ -6878,7 +6885,6 @@ def index():
     fmap_tag = f'<script type="application/json" id="locmap_friends_data">{fmap_json}</script>'
     body = (hero
             + '<div class="home-grid">'
-            + stale_prompt_html(db, user, checkin)
             + current_checkin_html(checkin, user)
             + LOCMAP_HTML
             + fmap_tag
@@ -7260,6 +7266,16 @@ def current_checkin_html(checkin, user=None):
         prompt_html = ('<div class="rev-prompt"><div class="rev-title">⭐ Leave a review</div>'
                        '<p class="rev-sub">Tap a place from your check-in and tell the crew how it was.</p>'
                        + "".join(rows) + '</div>')
+    # Stale check-in prompt, merged into this card (Bobby, 2026-12-28 —
+    # rendition approved): replaces the separate Home card. Same due rule
+    # as stale_prompt_html used: over two weeks, no end date, and not
+    # confirmed "still here" within the last two weeks.
+    stale_html = ""
+    if _stale_age_due(checkin) and not _stale_recent(checkin, "stale_confirmed_at"):
+        stale_html = (f'<div class="stale-block"><p class="stale-title">📍 Still in {esc(checkin["city"] or checkin["airport_code"])}?</p>'
+                      f'<p class="stale-line">You\'ve been checked in there for over two weeks.</p>'
+                      f'<div class="stale-actions"><form method="post" action="{url_for("checkin_still_here")}"><button type="submit">Still here</button></form>'
+                      f'<a href="{url_for("edit_checkin")}" class="ghost-btn">Update check-in</a></div></div>')
     loc = f'{esc(checkin["airport_code"])} – {esc(checkin["city"])}'
     try:
         _st = checkin["state"]
@@ -7271,6 +7287,7 @@ def current_checkin_html(checkin, user=None):
     return f"""<div class="card loc-card"><div class="loc-head"><h2>📍 Airport Location</h2><span class="active-pill"><span class="dot"></span>Active</span></div>
       <p class="loc-place">{loc}</p>
       <p style="color:#F1F5F9">📅 {esc(checkin['start_date'])} to {esc(checkin['end_date'] or 'open')}</p>
+      {stale_html}
       <p><strong>{status_html}</strong></p>
       {prompt_html}
       <div class="loc-actions"><a href="{url_for('edit_checkin')}" class="ghost-btn">✏️ Edit location</a><a href="{url_for('board')}" class="ghost-btn">🎯 Locate again</a></div>
