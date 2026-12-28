@@ -4860,9 +4860,7 @@ def login_page(error=None):
       .reg a{{color:#60B9FF}}
       .error{{background:rgba(248,113,113,.14);border:1px solid #F87171;padding:10px;border-radius:10px;margin:0 0 14px}}
       .notice{{background:rgba(45,212,191,.12);border:1px solid #2DD4BF;padding:10px;border-radius:10px;margin:0 0 14px}}
-      .login-back{{position:fixed;top:14px;left:14px;z-index:5;background:rgba(13,37,56,.88);border:1px solid #2C4A61;color:#F1F5F9;padding:8px 14px;border-radius:999px;font-size:14px;font-weight:600;text-decoration:none}}
       </style></head><body><div class="bg"></div><div class="scrim"></div>
-      <a class="login-back" href="/" onclick="if(document.referrer.indexOf(location.origin)===0&&window.history.length>1){{window.history.back();return false;}}">&larr; Back</a>
       <div class="card"><img class="login-logo logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="login-logo logo-light-img" src="/static/logo-words-light.webp?v=4" alt="BtwnFlghts">
       <p class="tagline">&ldquo;Life Happens Between Flights.&rdquo;</p><p class="tag">BtwnFlghts is where pilots share real layover intel. Check in at your overnight, leave your honest opinion of the hotels and restaurants nearby, and read what other pilots thought before you book, eat, or sleep.</p>
       {note}{err}<form method="post" id="login_form">
