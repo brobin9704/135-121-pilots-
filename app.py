@@ -12335,6 +12335,9 @@ def _lg_topic_card(db, d, viewer, from_lounge_id, lounges_by_id, full=False):
                 f'<form method="post" action="/lounge/topic/{d["id"]}/follow" class="lg-act-form">'
                 f'<input type="hidden" name="back" value="{back}">'
                 f'<button type="submit" class="{fol_cls}">{fol_label}</button></form>')
+        if d["user_id"] == viewer["id"]:
+            actions += (f'<a class="lg-act" href="/lounge/topic/{d["id"]}/edit?'
+                        f'from={from_lounge_id}">Edit</a>')
         if d["user_id"] != viewer["id"]:
             actions += (f'<a class="lg-act lg-report-link" href="/lounge/report?'
                         f'target_type=discussion&target_id={d["id"]}&'
@@ -13113,6 +13116,103 @@ def lounge_create_topic():
             "title": title, "body": body_text, "airport_code": code}
     _lg_notify_new_discussion(db, disc, lounge, user["name"])
     return redirect(url_for("lounge_home", lounge_id=lounge["id"]) + "?sort=latest")
+
+
+@app.route("/lounge/topic/<int:discussion_id>/edit", methods=["GET", "POST"])
+@login_required
+def lounge_topic_edit(discussion_id):
+    """Edit a discussion — only its author (Bobby, 2026-12-30). Mirrors
+    create-topic validation: title, category and description required;
+    an airport-lounge discussion keeps the lounge's code, any other
+    discussion's airport tag must canonicalize or be blank. The photo
+    and the home lounge do not change."""
+    user = current_user()
+    db = get_db()
+    disc = db.execute("SELECT * FROM lounge_discussions WHERE id = ?",
+                      (discussion_id,)).fetchone()
+    if not disc:
+        return redirect(url_for("lounge_home"))
+    if disc["user_id"] != user["id"]:
+        abort(403)
+    home = _lg_lounge(db, disc["lounge_id"])
+    from_id = request.values.get("from", type=int)
+    back_topic = f"/lounge/topic/{discussion_id}"
+    if from_id:
+        back_topic += f"?from={from_id}"
+    err = None
+    form = {"title": disc["title"], "category": disc["category"],
+            "airport_code": disc["airport_code"] or "",
+            "body": disc["body"]}
+    if request.method == "POST":
+        title = request.form.get("title", "").strip()[:110]
+        category = request.form.get("category", "").strip()
+        body_text = request.form.get("body", "").strip()
+        airport_raw = request.form.get("airport_code", "").strip()
+        form = {"title": title, "category": category,
+                "airport_code": airport_raw, "body": body_text}
+        code = disc["airport_code"]
+        if not title or not body_text or category not in LOUNGE_CATEGORIES:
+            err = ("Give your topic a title, a category, and a short "
+                   "description first.")
+        elif home and home["kind"] == "airport":
+            code = home["airport_code"]
+        elif airport_raw:
+            code = _lg_canon_airport(airport_raw)
+            if not code:
+                err = ("That airport code isn’t recognized — check the "
+                       "code and try again, or leave it blank.")
+        else:
+            code = None
+        if not err:
+            db.execute("UPDATE lounge_discussions SET title = ?, "
+                       "body = ?, category = ?, airport_code = ? "
+                       "WHERE id = ?",
+                       (title, body_text, category, code, discussion_id))
+            db.commit()
+            return redirect(back_topic)
+    cat_opts = []
+    for c in LOUNGE_CATEGORIES:
+        s = " selected" if c == form["category"] else ""
+        cat_opts.append(f'<option value="{esc(c)}"{s}>{esc(c)}</option>')
+    if home and home["kind"] == "airport":
+        airport_field = ('<label>Airport code</label>'
+                         f'<p class="lg-topic-body">{esc(home["airport_code"])}'
+                         ' — set by this lounge</p>')
+    else:
+        airport_field = (
+            '<label>Airport code (optional)</label>'
+            '<input type="text" name="airport_code" id="etAirport" '
+            'maxlength="4" placeholder="e.g. DTW" '
+            f'value="{esc(form["airport_code"])}" '
+            'style="text-transform:uppercase">'
+            '<div class="lg-airport-suggest" id="etAirportSuggest"></div>'
+            '<div class="lg-airport-match" id="etAirportMatch"></div>'
+            '<div class="lg-airport-err" id="etAirportErr">That airport '
+            'code isn’t recognized — check the code and try again, or '
+            'leave it blank.</div>')
+    err_html = f'<div class="error lg-form-err">{esc(err)}</div>' if err else ""
+    body = (
+        f'<p class="lg-back"><a href="{back_topic}">← Back to the discussion</a></p>'
+        '<div class="card"><h2>Edit discussion</h2>'
+        f'{err_html}'
+        f'<form method="post" action="/lounge/topic/{discussion_id}/edit">'
+        f'<input type="hidden" name="from" value="{from_id or ""}">'
+        '<label>Topic title</label>'
+        f'<input type="text" name="title" maxlength="110" '
+        f'value="{esc(form["title"])}">'
+        '<label>Category</label>'
+        f'<select name="category">{"".join(cat_opts)}</select>'
+        f'{airport_field}'
+        '<label>Description</label>'
+        f'<textarea name="body" rows="4">{esc(form["body"])}</textarea>'
+        '<div class="lg-sheet-btns">'
+        f'<a class="lg-ghost" href="{back_topic}">Cancel</a>'
+        '<button type="submit" class="lg-primary">Save changes</button>'
+        '</div></form></div>')
+    body += LG_JS.replace("__AIRPORT_LOUNGES__", "{}")
+    body += ("<script>lgAirportWire('etAirport','etAirportSuggest',"
+             "'etAirportMatch','etAirportErr');</script>")
+    return page("Crew Lounge", user, body)
 
 
 @app.route("/lounge/topic/<int:discussion_id>/comment", methods=["POST"])
