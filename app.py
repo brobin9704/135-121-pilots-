@@ -3396,29 +3396,29 @@ def _menu_html(user, title):
 
 
 # Site-wide back button (Bobby, 2026-12-26): every page except Home gets
-# one, at the top of the content. It walks browser history when the reader
-# arrived from another page on this site, and falls back to "/" (Home when
-# signed in, the landing page when signed out) on a cold open with no
-# in-site history — so it never dead-ends inside the app. Pages whose body
-# already carries a clear contextual back control keep theirs only: the
-# lounge topic view's "Back to <lounge>" (lg-back), the mobile lounge
-# page's "All lounges", the message threads' chevron (mc-back), the admin
-# user page's "Back to admin", the group members page's "Back to the
-# conversation", the auth utility pages' "Back to log in", and the public
-# info pages' _PUBLIC_BACK when signed out. The lounge is the one
-# two-state case: its pages carry the standard button too, but the CSS
-# hides it on phone widths while a lounge is open (.lg-open), where the
-# "All lounges" link is the back control instead.
+# one, at the top of the content. Pages whose body already carries a
+# clear contextual back control keep theirs only: the lounge topic
+# view's "Back to <lounge>" (lg-back), the mobile lounge page's "All
+# lounges", the message threads' chevron (mc-back), the admin user
+# page's "Back to admin", the group members page's "Back to the
+# conversation", the auth utility pages' "Back to log in", and the
+# public info pages' _PUBLIC_BACK when signed out. The lounge is the
+# one two-state case: its pages carry the standard button too, but the
+# CSS hides it on phone widths while a lounge is open (.lg-open), where
+# the "All lounges" link is the back control instead.
+# The pill is a plain Home link on EVERY page (Bobby, 2026-12-30,
+# "make sure its consistent thru out the app"). It used to walk
+# browser history (BACK_BTN_HTML, kept below for reference), but where
+# a page is reached through an in-page back control — the lounge
+# selector after "All lounges" (2026-12-28), the Messages list after a
+# thread's chevron (2026-12-30) — history.back() walked back INTO the
+# page just left and the two screens looped. One tap Home, everywhere,
+# is the consistent rule; contextual controls handle returns within a
+# section.
 BACK_BTN_HTML = ('<div class="bf-backrow"><a class="bf-backbtn" href="/" '
                  'onclick="if(document.referrer.indexOf(location.origin)===0'
                  '&&window.history.length>1){window.history.back();return false;}">'
                  '&larr; Back</a></div>')
-# Crew Lounge pages use a plain Home link instead (Bobby, 2026-12-28):
-# opening a lounge pushStates a history entry and "All lounges" adds a
-# full navigation on top, so the history.back() pill on the selector
-# walked back INTO the lounge just left — selector and lounge looped
-# forever and Back never reached Home. The lounge pill always goes
-# Home in one tap; "All lounges" remains the return-to-selector control.
 BACK_BTN_HOME_HTML = ('<div class="bf-backrow"><a class="bf-backbtn" href="/">'
                       '&larr; Back</a></div>')
 _OWN_BACK_MARKERS = ("lg-back", "mc-back", "← Back",
@@ -3466,7 +3466,7 @@ def page(title, user, body, flash=None, error=None, chat=False):
     lock_cls = ' class="chat-lock"' if chat else ""
     back = ""
     if title != "Home" and not any(m in body for m in _OWN_BACK_MARKERS):
-        back = BACK_BTN_HOME_HTML if title == "Crew Lounge" else BACK_BTN_HTML
+        back = BACK_BTN_HOME_HTML
     return render_template_string(f"""<!doctype html><html lang="en"{lock_cls}><head>
       <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
       {OG_HEAD}
