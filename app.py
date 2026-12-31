@@ -12153,12 +12153,14 @@ def _lg_mentions(db, text):
 
 def _lg_notify_bg(items):
     """Lounge notifications, site rule: push first, email only when no
-    push route accepts it. items are (user_id, push_body, url,
-    email_subject, email_body) with {name} filled in per recipient.
-    Runs in a background thread like _notify_message_bg."""
+    push route accepts it — EXCEPT comment notifications, which are
+    never emailed (Bobby, 2026-12-30): push or nothing. items are
+    (user_id, push_body, url, email_subject, email_body, allow_email)
+    with {name} filled in per recipient. Runs in a background thread
+    like _notify_message_bg."""
     def _run():
         with app.app_context():
-            for uid, push_body, url, subject, ebody in items:
+            for uid, push_body, url, subject, ebody, allow_email in items:
                 try:
                     db = get_db()
                     u = db.execute("SELECT email, name FROM users WHERE id=?",
@@ -12166,6 +12168,8 @@ def _lg_notify_bg(items):
                     if not u:
                         continue
                     if _send_push(uid, "BtwnFlghts", push_body, url):
+                        continue
+                    if not allow_email:
                         continue
                     send_email(u["email"], subject,
                                ebody.replace("{name}", u["name"] or ""))
@@ -12204,7 +12208,7 @@ def _lg_notify_new_discussion(db, disc, lounge, author_name):
                       f"Read it at {base}{url}\n\n"
                       "Tip: turn on push notifications in the app (My Profile "
                       "> Push notifications) to get Crew Lounge activity "
-                      "instantly - and stop these emails."))
+                      "instantly - and stop these emails.", True))
     if items:
         _lg_notify_bg(items)
 
@@ -12230,10 +12234,7 @@ def _lg_notify_new_comment(db, disc, comment_body, commenter_id, commenter_name)
                       f"Hi {{name}},\n\n{commenter_name} replied in the "
                       f"discussion \"{disc['title']}\" on BtwnFlghts:\n\n"
                       f"\"{comment_body[:300]}\"\n\n"
-                      f"Read it at {base}{url}\n\n"
-                      "Tip: turn on push notifications in the app (My Profile "
-                      "> Push notifications) to get Crew Lounge activity "
-                      "instantly - and stop these emails."))
+                      f"Read it at {base}{url}", False))
     if items:
         _lg_notify_bg(items)
 
