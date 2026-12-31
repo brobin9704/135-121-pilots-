@@ -3589,7 +3589,7 @@ def _avatar_html(user_id, size=36, lazy=False):
     name, has_photo, ver = info
     initial = esc((name or "?").strip()[:1].upper() or "?")
     st = (f"width:{size}px;height:{size}px;border-radius:50%;object-fit:cover;"
-          f"vertical-align:middle;margin-right:6px")
+          f"vertical-align:middle;margin-right:6px;")
     if has_photo:
         lz = ' loading="lazy"' if lazy else ""
         return (f'<img src="{_photo_url(user_id, ver)}" alt=""{lz} '
