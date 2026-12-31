@@ -11567,11 +11567,11 @@ def _group_members_html(user, db, group):
     else:
         add_card = ('<div class="card"><h2>Add people</h2>'
                     '<p class="muted">Everyone you can add is already in this group.</p></div>')
-    return (f'<div class="card"><h2>👥 Members — {esc(title)}</h2>'
+    return (f'<p><a href="{url_for("group_conversation", group_id=gid)}">← Back to the conversation</a></p>'
+            f'<div class="card"><h2>👥 Members — {esc(title)}</h2>'
             f'<p class="muted">{len(members)} people in this group. Only you, the '
             f'group\u2019s creator, can add or remove people.</p>'
-            f'<ul class="person-list">{rows}</ul>'
-            f'<p><a href="{url_for("group_conversation", group_id=gid)}">← Back to the conversation</a></p></div>'
+            f'<ul class="person-list">{rows}</ul></div>'
             + add_card)
 
 
