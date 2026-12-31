@@ -443,6 +443,7 @@ SQLITE_SCHEMA = """
     CREATE TABLE IF NOT EXISTS lounge_photos (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         discussion_id INTEGER NOT NULL REFERENCES lounge_discussions(id),
+        comment_id INTEGER,
         data TEXT NOT NULL,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -727,6 +728,7 @@ POSTGRES_SCHEMA = """
     CREATE TABLE IF NOT EXISTS lounge_photos (
         id SERIAL PRIMARY KEY,
         discussion_id INTEGER NOT NULL REFERENCES lounge_discussions(id),
+        comment_id INTEGER,
         data TEXT NOT NULL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
@@ -869,6 +871,7 @@ def init_db():
             cur.execute("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS lon REAL")
             cur.execute("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS is_anonymous INTEGER NOT NULL DEFAULT 0")
             cur.execute("ALTER TABLE reviews ADD COLUMN IF NOT EXISTS safety INTEGER CHECK(safety BETWEEN 1 AND 5)")
+            cur.execute("ALTER TABLE lounge_photos ADD COLUMN IF NOT EXISTS comment_id INTEGER")
             # Widen the kind CHECK to include 'fbo' and 'attraction' (auto-named reviews_kind_check).
             cur.execute("ALTER TABLE reviews DROP CONSTRAINT IF EXISTS reviews_kind_check")
             cur.execute("ALTER TABLE reviews ADD CONSTRAINT reviews_kind_check CHECK (kind IN ('hotel','restaurant','fbo','attraction'))")
@@ -963,6 +966,10 @@ def init_db():
             pass  # column already exists
         try:
             db.execute("ALTER TABLE reviews ADD COLUMN safety INTEGER")
+        except sqlite3.OperationalError:
+            pass  # column already exists
+        try:
+            db.execute("ALTER TABLE lounge_photos ADD COLUMN comment_id INTEGER")
         except sqlite3.OperationalError:
             pass  # column already exists
         db.execute("UPDATE checkins SET hotel_place = place_name WHERE kind='hotel' AND place_name IS NOT NULL AND hotel_place IS NULL")
@@ -2743,10 +2750,11 @@ html.light .lg-remove-btn{color:#C62828;border-color:rgba(198,40,40,.45)}
 .lg-comment .lg-topic-body{font-size:14px;margin:4px 0 2px 40px}
 .lg-comment .lg-actions{border-top:0;padding-top:4px;margin:2px 0 0 40px}
 .lg-comment .lg-act{min-height:32px;padding:5px 11px;font-size:13px}
+.lg-comment .lg-photo{width:calc(100% - 40px);margin:6px 0 4px 40px}
 .lg-act-danger{color:var(--danger);border-color:rgba(248,113,113,.45)}
 html.light .lg-act-danger{color:#C62828;border-color:rgba(198,40,40,.45)}
 .lg-comment-empty{margin-left:26px}
-@media(max-width:600px){.lg-comment{margin-left:14px}.lg-comment .lg-topic-body{margin-left:37px}.lg-comment .lg-actions{margin-left:37px}.lg-comment-empty{margin-left:14px}}
+@media(max-width:600px){.lg-comment{margin-left:14px}.lg-comment .lg-topic-body{margin-left:37px}.lg-comment .lg-actions{margin-left:37px}.lg-comment .lg-photo{width:calc(100% - 37px);margin-left:37px}.lg-comment-empty{margin-left:14px}}
 .lg-back{margin:2px 0 10px}
 .lg-back a{font-weight:700;text-decoration:none}
 .lg-pref-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--border-soft);margin:0}
@@ -12079,6 +12087,7 @@ def _lg_feed(db, lounge, viewer, sort, q):
         "(SELECT COUNT(*) FROM lounge_likes l WHERE l.target_type = 'discussion' "
         "AND l.target_id = d.id) AS like_count, "
         "(SELECT p.id FROM lounge_photos p WHERE p.discussion_id = d.id "
+        "AND p.comment_id IS NULL "
         "ORDER BY p.id LIMIT 1) AS photo_id "
         "FROM lounge_discussions d JOIN users u ON u.id = d.user_id "
         f"WHERE d.hidden = 0 AND {where}", params).fetchall()
@@ -12283,8 +12292,24 @@ def _lg_insert_id(db, sql, params):
     return cur.lastrowid
 
 
-def _lg_save_photo(db, discussion_id, file):
-    """Store the one optional discussion photo, resized like review photos."""
+def _lg_image_ok(file):
+    """True when an uploaded file is a readable image (checked before
+    anything is saved, so a photo-only comment or edit never lands
+    empty because the file was bad)."""
+    if not _PIL_OK or not file or not file.filename:
+        return False
+    try:
+        img = Image.open(file.stream)
+        img.verify()
+        file.stream.seek(0)
+        return True
+    except Exception:
+        return False
+
+
+def _lg_save_photo(db, discussion_id, file, comment_id=None):
+    """Store one optional lounge photo (a discussion's own photo, or a
+    comment's when comment_id is given), resized like review photos."""
     if not _PIL_OK or not file or not file.filename:
         return
     try:
@@ -12295,8 +12320,10 @@ def _lg_save_photo(db, discussion_id, file):
         img.thumbnail((1200, 1200))
         buf = io.BytesIO()
         img.save(buf, "JPEG", quality=72)
-        db.execute("INSERT INTO lounge_photos (discussion_id, data) VALUES (?,?)",
-                   (discussion_id, base64.b64encode(buf.getvalue()).decode()))
+        db.execute("INSERT INTO lounge_photos (discussion_id, comment_id, data) "
+                   "VALUES (?,?,?)",
+                   (discussion_id, comment_id,
+                    base64.b64encode(buf.getvalue()).decode()))
     except Exception:
         pass
 
@@ -12917,6 +12944,7 @@ def lounge_topic(discussion_id):
         "(SELECT COUNT(*) FROM lounge_likes l WHERE l.target_type = 'discussion' "
         "AND l.target_id = d.id) AS like_count, "
         "(SELECT p.id FROM lounge_photos p WHERE p.discussion_id = d.id "
+        "AND p.comment_id IS NULL "
         "ORDER BY p.id LIMIT 1) AS photo_id "
         "FROM lounge_discussions d JOIN users u ON u.id = d.user_id "
         "WHERE d.id = ?", (discussion_id,)).fetchone()
@@ -12961,7 +12989,9 @@ def lounge_topic(discussion_id):
         "SELECT c.*, u.name AS author_name, u.position AS author_position, "
         "u.aircraft AS author_aircraft, u.base AS author_base, "
         "(SELECT COUNT(*) FROM lounge_likes l WHERE l.target_type = 'comment' "
-        "AND l.target_id = c.id) AS like_count "
+        "AND l.target_id = c.id) AS like_count, "
+        "(SELECT p.id FROM lounge_photos p WHERE p.comment_id = c.id "
+        "ORDER BY p.id LIMIT 1) AS photo_id "
         "FROM lounge_comments c JOIN users u ON u.id = c.user_id "
         "WHERE c.discussion_id = ? AND c.hidden = 0 ORDER BY c.id",
         (d["id"],)).fetchall()
@@ -13000,20 +13030,30 @@ def lounge_topic(discussion_id):
                     f'<button type="submit" class="lg-act lg-act-danger">Delete</button></form>')
         else:
             c_actions = f'<a class="lg-act" href="/register">♥ {cd["like_count"]}</a>'
+        c_body = (f'<p class="lg-topic-body">{esc(cd["body"])}</p>'
+                  if cd["body"] else "")
+        c_photo = (f'<a href="/lounge-photo/{cd["photo_id"]}" target="_blank" '
+                   f'rel="noopener"><img class="lg-photo" '
+                   f'src="/lounge-photo/{cd["photo_id"]}" '
+                   f'alt="Comment photo" loading="lazy"></a>'
+                   if cd["photo_id"] else "")
         comment_html.append(
             f'<div class="lg-comment"><div class="lg-topic-head">'
             f'{_avatar_html(cd["user_id"], 30)}'
             f'<div class="lg-topic-who"><div class="lg-topic-name">{esc(cd["author_name"])}</div>'
             f'<div class="lg-topic-role">{esc(_lg_author_line(cd))}</div></div>'
             f'<div class="lg-topic-time">{_lg_ago(cd["created_at"])}</div></div>'
-            f'<p class="lg-topic-body">{esc(cd["body"])}</p>'
+            f'{c_body}{c_photo}'
             f'<div class="lg-actions">{c_actions}</div></div>')
     if user:
         composer = (
             f'<div class="card"><h3>Join the discussion</h3>'
-            f'<form method="post" action="/lounge/topic/{d["id"]}/comment">'
+            f'<form method="post" enctype="multipart/form-data" '
+            f'action="/lounge/topic/{d["id"]}/comment">'
             f'<input type="hidden" name="from" value="{viewing["id"] if viewing else ""}">'
-            '<textarea name="body" rows="3" placeholder="Write a reply…" required></textarea>'
+            '<textarea name="body" rows="3" placeholder="Write a reply…"></textarea>'
+            '<label class="lg-file-pick"><span>📷 Add a photo</span>'
+            '<input type="file" name="photo" accept="image/*" style="display:none"></label>'
             '<button type="submit">Post comment</button></form></div>')
     else:
         composer = ('<div class="card"><p class="muted">Create an account to '
@@ -13130,8 +13170,9 @@ def lounge_topic_edit(discussion_id):
     """Edit a discussion — only its author (Bobby, 2026-12-30). Mirrors
     create-topic validation: title, category and description required;
     an airport-lounge discussion keeps the lounge's code, any other
-    discussion's airport tag must canonicalize or be blank. The photo
-    and the home lounge do not change."""
+    discussion's airport tag must canonicalize or be blank. The home
+    lounge does not change; the photo can be added, replaced or
+    removed here (Bobby, 2026-12-30)."""
     user = current_user()
     db = get_db()
     disc = db.execute("SELECT * FROM lounge_discussions WHERE id = ?",
@@ -13141,6 +13182,10 @@ def lounge_topic_edit(discussion_id):
     if disc["user_id"] != user["id"]:
         abort(403)
     home = _lg_lounge(db, disc["lounge_id"])
+    photo_row = db.execute(
+        "SELECT id FROM lounge_photos WHERE discussion_id = ? "
+        "AND comment_id IS NULL ORDER BY id LIMIT 1",
+        (discussion_id,)).fetchone()
     from_id = request.values.get("from", type=int)
     back_topic = f"/lounge/topic/{discussion_id}"
     if from_id:
@@ -13174,6 +13219,20 @@ def lounge_topic_edit(discussion_id):
                        "body = ?, category = ?, airport_code = ? "
                        "WHERE id = ?",
                        (title, body_text, category, code, discussion_id))
+            # Photo (Bobby, 2026-12-30): replace or remove the
+            # discussion's picture from the edit page. A checked
+            # remove with no replacement deletes it; a valid new
+            # upload replaces it.
+            if request.form.get("remove_photo"):
+                db.execute("DELETE FROM lounge_photos "
+                           "WHERE discussion_id = ? AND comment_id IS NULL",
+                           (discussion_id,))
+            new_photo = request.files.get("photo")
+            if _lg_image_ok(new_photo):
+                db.execute("DELETE FROM lounge_photos "
+                           "WHERE discussion_id = ? AND comment_id IS NULL",
+                           (discussion_id,))
+                _lg_save_photo(db, discussion_id, new_photo)
             db.commit()
             return redirect(back_topic)
     cat_opts = []
@@ -13196,12 +13255,31 @@ def lounge_topic_edit(discussion_id):
             '<div class="lg-airport-err" id="etAirportErr">That airport '
             'code isn’t recognized — check the code and try again, or '
             'leave it blank.</div>')
+    if photo_row:
+        photo_field = (
+            '<label>Photo</label>'
+            f'<img class="lg-photo" src="/lounge-photo/{photo_row["id"]}" '
+            'alt="Discussion photo">'
+            '<label>Replace photo</label>'
+            '<label class="lg-file-pick"><span>Choose a different photo</span>'
+            '<input type="file" name="photo" accept="image/*" '
+            'style="display:none"></label>'
+            '<label style="display:flex;gap:8px;align-items:center;'
+            'font-weight:400"><input type="checkbox" name="remove_photo" '
+            'value="1" style="width:auto"> Remove the photo</label>')
+    else:
+        photo_field = (
+            '<label>Photo (optional)</label>'
+            '<label class="lg-file-pick"><span>Attach a photo</span>'
+            '<input type="file" name="photo" accept="image/*" '
+            'style="display:none"></label>')
     err_html = f'<div class="error lg-form-err">{esc(err)}</div>' if err else ""
     body = (
         f'<p class="lg-back"><a href="{back_topic}">← Back to the discussion</a></p>'
         '<div class="card"><h2>Edit discussion</h2>'
         f'{err_html}'
-        f'<form method="post" action="/lounge/topic/{discussion_id}/edit">'
+        f'<form method="post" enctype="multipart/form-data" '
+        f'action="/lounge/topic/{discussion_id}/edit">'
         f'<input type="hidden" name="from" value="{from_id or ""}">'
         '<label>Topic title</label>'
         f'<input type="text" name="title" maxlength="110" '
@@ -13211,6 +13289,7 @@ def lounge_topic_edit(discussion_id):
         f'{airport_field}'
         '<label>Description</label>'
         f'<textarea name="body" rows="4">{esc(form["body"])}</textarea>'
+        f'{photo_field}'
         '<div class="lg-sheet-btns">'
         f'<a class="lg-ghost" href="{back_topic}">Cancel</a>'
         '<button type="submit" class="lg-primary">Save changes</button>'
@@ -13229,10 +13308,21 @@ def lounge_comment(discussion_id):
     disc = db.execute("SELECT * FROM lounge_discussions WHERE id=?",
                       (discussion_id,)).fetchone()
     body_text = request.form.get("body", "").strip()
-    if not disc or not body_text:
+    photo_file = request.files.get("photo")
+    has_photo = _lg_image_ok(photo_file)
+    if not disc:
         return redirect(url_for("lounge_home"))
-    db.execute("INSERT INTO lounge_comments (discussion_id, user_id, body) "
-               "VALUES (?,?,?)", (discussion_id, user["id"], body_text[:4000]))
+    if not body_text and not has_photo:
+        # A reply needs words or a picture (Bobby, 2026-12-30: pictures
+        # in replies). An empty submit just returns to the discussion.
+        from_id = request.form.get("from", "")
+        suffix = f"?from={from_id}" if from_id.isdigit() else ""
+        return redirect(f"/lounge/topic/{discussion_id}{suffix}#lgComments")
+    comment_id = _lg_insert_id(
+        db, "INSERT INTO lounge_comments (discussion_id, user_id, body) "
+        "VALUES (?,?,?)", (discussion_id, user["id"], body_text[:4000]))
+    if has_photo:
+        _lg_save_photo(db, discussion_id, photo_file, comment_id=comment_id)
     db.commit()
     try:
         db.execute("INSERT INTO lounge_discussion_follows (user_id, discussion_id) "
@@ -13240,7 +13330,7 @@ def lounge_comment(discussion_id):
         db.commit()
     except _INTEGRITY_ERRORS:
         db.rollback()
-    _lg_notify_new_comment(db, disc, body_text, user["id"], user["name"])
+    _lg_notify_new_comment(db, disc, body_text or "📷 Photo", user["id"], user["name"])
     from_id = request.form.get("from", "")
     suffix = f"?from={from_id}" if from_id.isdigit() else ""
     return redirect(f"/lounge/topic/{discussion_id}{suffix}")
@@ -13289,6 +13379,7 @@ def _lg_delete_comment(db, comment_id):
                "AND target_id = ?", (comment_id,))
     db.execute("DELETE FROM lounge_reports WHERE target_type = 'comment' "
                "AND target_id = ?", (comment_id,))
+    db.execute("DELETE FROM lounge_photos WHERE comment_id = ?", (comment_id,))
     db.execute("DELETE FROM lounge_comments WHERE id = ?", (comment_id,))
 
 
@@ -13345,9 +13436,10 @@ def lounge_comment_delete(comment_id):
 @login_required
 def lounge_comment_edit(comment_id):
     """Edit a comment — only its author (Bobby, 2026-12-30, alongside
-    discussion editing). Same rule as posting: the body is required
-    and capped at 4000 characters. Saving returns to the discussion
-    at its comments."""
+    discussion editing). The comment must end up with words or a
+    photo: the photo can be added, replaced or removed here, and the
+    body follows the posting cap of 4000 characters. Saving returns
+    to the discussion at its comments."""
     user = current_user()
     db = get_db()
     row = db.execute("SELECT * FROM lounge_comments WHERE id = ?",
@@ -13362,26 +13454,61 @@ def lounge_comment_edit(comment_id):
     if from_id:
         back_topic += f"?from={from_id}"
     back_comments = back_topic + "#lgComments"
+    photo_row = db.execute(
+        "SELECT id FROM lounge_photos WHERE comment_id = ? "
+        "ORDER BY id LIMIT 1", (comment_id,)).fetchone()
     err = None
     text = row["body"]
     if request.method == "POST":
         text = request.form.get("body", "").strip()
-        if not text:
-            err = "Your comment can’t be empty."
+        remove_photo = bool(request.form.get("remove_photo"))
+        new_photo = request.files.get("photo")
+        has_new = _lg_image_ok(new_photo)
+        will_have_photo = has_new or (photo_row is not None and not remove_photo)
+        if not text and not will_have_photo:
+            err = "Your comment can’t be empty — add text or a photo."
         else:
             db.execute("UPDATE lounge_comments SET body = ? WHERE id = ?",
                        (text[:4000], comment_id))
+            if has_new:
+                db.execute("DELETE FROM lounge_photos WHERE comment_id = ?",
+                           (comment_id,))
+                _lg_save_photo(db, discussion_id, new_photo,
+                               comment_id=comment_id)
+            elif remove_photo:
+                db.execute("DELETE FROM lounge_photos WHERE comment_id = ?",
+                           (comment_id,))
             db.commit()
             return redirect(back_comments)
+    if photo_row:
+        photo_field = (
+            '<label>Photo</label>'
+            f'<img class="lg-photo" src="/lounge-photo/{photo_row["id"]}" '
+            'alt="Comment photo">'
+            '<label>Replace photo</label>'
+            '<label class="lg-file-pick"><span>Choose a different photo</span>'
+            '<input type="file" name="photo" accept="image/*" '
+            'style="display:none"></label>'
+            '<label style="display:flex;gap:8px;align-items:center;'
+            'font-weight:400"><input type="checkbox" name="remove_photo" '
+            'value="1" style="width:auto"> Remove the photo</label>')
+    else:
+        photo_field = (
+            '<label>Photo (optional)</label>'
+            '<label class="lg-file-pick"><span>Attach a photo</span>'
+            '<input type="file" name="photo" accept="image/*" '
+            'style="display:none"></label>')
     err_html = f'<div class="error lg-form-err">{esc(err)}</div>' if err else ""
     body = (
         f'<p class="lg-back"><a href="{back_comments}">← Back to the discussion</a></p>'
         '<div class="card"><h2>Edit comment</h2>'
         f'{err_html}'
-        f'<form method="post" action="/lounge/comment/{comment_id}/edit">'
+        f'<form method="post" enctype="multipart/form-data" '
+        f'action="/lounge/comment/{comment_id}/edit">'
         f'<input type="hidden" name="from" value="{from_id or ""}">'
         '<label>Your comment</label>'
         f'<textarea name="body" rows="4">{esc(text)}</textarea>'
+        f'{photo_field}'
         '<div class="lg-sheet-btns">'
         f'<a class="lg-ghost" href="{back_comments}">Cancel</a>'
         '<button type="submit" class="lg-primary">Save changes</button>'
