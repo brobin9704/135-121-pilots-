@@ -2733,6 +2733,10 @@ html.light .lg-remove-btn{color:#C62828;border-color:rgba(198,40,40,.45)}
 .lg-topic-title a{color:inherit;text-decoration:none}
 .lg-topic-body{margin:0 0 10px;line-height:1.5;white-space:pre-wrap;overflow-wrap:break-word}
 .lg-photo{width:118px;height:118px;object-fit:cover;border-radius:12px;margin:4px 0 8px}
+.lg-photos{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 8px}
+.lg-photos .lg-photo{margin:0}
+.lg-prevs{display:none;gap:8px;flex-wrap:wrap;margin:4px 0 8px}
+.lg-prevs .lg-photo{margin:0}
 .lg-chips{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
 .lg-chip{background:var(--accent-soft);border:1px solid var(--border);border-radius:999px;padding:4px 11px;font-size:13px;font-weight:600}
 .lg-chip-air{background:#16334D;color:#D4AF71;border-color:#D4AF71}
@@ -2751,10 +2755,12 @@ html.light .lg-remove-btn{color:#C62828;border-color:rgba(198,40,40,.45)}
 .lg-comment .lg-actions{border-top:0;padding-top:4px;margin:2px 0 0 40px}
 .lg-comment .lg-act{min-height:32px;padding:5px 11px;font-size:13px}
 .lg-comment .lg-photo{width:96px;height:96px;margin:6px 0 4px 40px}
+.lg-comment .lg-photos{margin:6px 0 4px 40px}
+.lg-comment .lg-photos .lg-photo{margin:0}
 .lg-act-danger{color:var(--danger);border-color:rgba(248,113,113,.45)}
 html.light .lg-act-danger{color:#C62828;border-color:rgba(198,40,40,.45)}
 .lg-comment-empty{margin-left:26px}
-@media(max-width:600px){.lg-comment{margin-left:14px}.lg-comment .lg-topic-body{margin-left:37px}.lg-comment .lg-actions{margin-left:37px}.lg-comment .lg-photo{margin-left:37px}.lg-comment-empty{margin-left:14px}}
+@media(max-width:600px){.lg-comment{margin-left:14px}.lg-comment .lg-topic-body{margin-left:37px}.lg-comment .lg-actions{margin-left:37px}.lg-comment .lg-photo{margin-left:37px}.lg-comment .lg-photos{margin-left:37px}.lg-comment-empty{margin-left:14px}}
 .lg-back{margin:2px 0 10px}
 .lg-back a{font-weight:700;text-decoration:none}
 .lg-pref-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--border-soft);margin:0}
@@ -11943,6 +11949,9 @@ LOUNGE_CATEGORIES = ["Restaurants", "Hotels", "FBOs", "Transportation",
                      "Questions and Advice"]
 LOUNGE_ICON_CHOICES = ["💬", "🧭", "🍜", "🌅", "✈️", "🎓",
                        "💪", "🐾", "📚", "💼", "🎶", "☕"]
+# A discussion or a comment can carry up to this many photos (Bobby,
+# 2026-12-31: multiple pictures per discussion and comment).
+LG_MAX_PHOTOS = 4
 LOUNGE_PREF_DEFS = [("replies", "Replies to my topics", 1),
                     ("mentions", "When someone mentions me", 1),
                     ("followed", "Updates on followed discussions", 1),
@@ -12085,13 +12094,20 @@ def _lg_feed(db, lounge, viewer, sort, q):
         "(SELECT COUNT(*) FROM lounge_comments c WHERE c.discussion_id = d.id "
         "AND c.hidden = 0) AS comment_count, "
         "(SELECT COUNT(*) FROM lounge_likes l WHERE l.target_type = 'discussion' "
-        "AND l.target_id = d.id) AS like_count, "
-        "(SELECT p.id FROM lounge_photos p WHERE p.discussion_id = d.id "
-        "AND p.comment_id IS NULL "
-        "ORDER BY p.id LIMIT 1) AS photo_id "
+        "AND l.target_id = d.id) AS like_count "
         "FROM lounge_discussions d JOIN users u ON u.id = d.user_id "
         f"WHERE d.hidden = 0 AND {where}", params).fetchall()
     items = [{k: r[k] for k in r.keys()} for r in rows]
+    if items:
+        marks = ",".join("?" * len(items))
+        photos_by_disc = {}
+        for r in db.execute(
+                "SELECT id, discussion_id FROM lounge_photos "
+                "WHERE comment_id IS NULL AND discussion_id IN "
+                f"({marks}) ORDER BY id", [d["id"] for d in items]).fetchall():
+            photos_by_disc.setdefault(r["discussion_id"], []).append(r["id"])
+        for d in items:
+            d["photo_ids"] = photos_by_disc.get(d["id"], [])[:LG_MAX_PHOTOS]
     if q:
         ql = q.casefold()
         items = [d for d in items
@@ -12329,6 +12345,34 @@ def _lg_save_photo(db, discussion_id, file, comment_id=None):
         pass
 
 
+def _lg_save_photos(db, discussion_id, files, comment_id=None, room=None):
+    """Save up to `room` (default LG_MAX_PHOTOS) of the uploaded files
+    as lounge photos for one discussion or comment, skipping any file
+    that is not a readable image. Returns how many were saved."""
+    if room is None:
+        room = LG_MAX_PHOTOS
+    saved = 0
+    for f in files or []:
+        if saved >= room:
+            break
+        if _lg_image_ok(f):
+            _lg_save_photo(db, discussion_id, f, comment_id=comment_id)
+            saved += 1
+    return saved
+
+
+def _lg_photos_html(photo_ids, alt):
+    """The thumbnail row for a discussion's or comment's photos: every
+    photo is the usual .lg-photo thumbnail inside the wrapping
+    .lg-photos row, and each still taps open to the full-size page."""
+    if not photo_ids:
+        return ""
+    return ('<div class="lg-photos">' + "".join(
+        f'<a href="/lounge-photo/{pid}" target="_blank" rel="noopener">'
+        f'<img class="lg-photo" src="/lounge-photo/{pid}" '
+        f'alt="{alt}" loading="lazy"></a>' for pid in photo_ids) + '</div>')
+
+
 def _lg_topic_card(db, d, viewer, from_lounge_id, lounges_by_id, full=False):
     home = lounges_by_id.get(d["lounge_id"])
     chips = []
@@ -12342,9 +12386,7 @@ def _lg_topic_card(db, d, viewer, from_lounge_id, lounges_by_id, full=False):
     if d["airport_code"] and not (home and home["kind"] == "airport"
                                   and home["airport_code"] == d["airport_code"]):
         chips.append(f'<span class="lg-chip lg-chip-air">✈ {esc(d["airport_code"])}</span>')
-    photo = (f'<a href="/lounge-photo/{d["photo_id"]}" target="_blank" rel="noopener">'
-             f'<img class="lg-photo" src="/lounge-photo/{d["photo_id"]}" '
-             f'alt="Discussion photo" loading="lazy"></a>') if d["photo_id"] else ""
+    photo = _lg_photos_html(d.get("photo_ids") or [], "Discussion photo")
     topic_url = f'/lounge/topic/{d["id"]}?from={from_lounge_id}'
     back = f'/lounge/topic/{d["id"]}?from={from_lounge_id}' if full else f'/lounge/{from_lounge_id}'
     if viewer:
@@ -12618,10 +12660,10 @@ def _lg_overlays_html(db, selected, form, err, overlay):
         '<div class="lg-airport-err" id="ctAirportErr">That airport code isn’t recognized — check the code and try again, or leave it blank.</div>'
         '<label>Description</label>'
         f'<textarea name="body" rows="4" placeholder="What should crew know? Times, prices, and how to find it help most.">{esc(form.get("body", ""))}</textarea>'
-        '<label>Photo (optional)</label>'
-        '<label class="lg-file-pick"><span id="ctPhotoLabel">Attach a photo of the place</span>'
-        '<input type="file" name="photo" accept="image/*" id="ctPhoto" class="lg-photo-input" style="display:none"></label>'
-        '<img class="lg-photo lg-prev" alt="Photo you picked" style="display:none">'
+        '<label>Photos (optional)</label>'
+        '<label class="lg-file-pick"><span id="ctPhotoLabel">Attach photos of the place</span>'
+        '<input type="file" name="photo" accept="image/*" id="ctPhoto" class="lg-photo-input" multiple style="display:none"></label>'
+        '<span class="lg-prevs" style="display:none"></span>'
         '<div class="lg-sheet-btns"><button type="button" class="lg-ghost" onclick="lgClose(this)">Cancel</button>'
         '<button type="submit" class="lg-primary">Publish topic</button></div>'
         '</form></div></div>')
@@ -12676,23 +12718,29 @@ document.querySelectorAll('.lg-icon-btn').forEach(function(b){
     document.getElementById('clIcon').value=b.getAttribute('data-icon');
   });
 });
-var ctPhoto=document.getElementById('ctPhoto');
-if(ctPhoto){ctPhoto.addEventListener('change',function(){
-  if(ctPhoto.files&&ctPhoto.files.length){document.getElementById('ctPhotoLabel').textContent=ctPhoto.files[0].name;}
-});}
 function lgPhotoPreview(input){
   var form=input.closest('form'); if(!form)return;
-  var prev=form.querySelector('.lg-prev');
+  var box=form.querySelector('.lg-prevs');
   var lab=input.closest('label');
   var span=lab?lab.querySelector('span'):null;
-  if(input.files&&input.files.length){
-    if(span)span.textContent=input.files[0].name;
-    if(prev&&window.FileReader){
-      var r=new FileReader();
-      r.onload=function(){prev.src=r.result;prev.style.display='block';};
-      r.readAsDataURL(input.files[0]);
-    }
-  }else if(prev){prev.style.display='none';prev.removeAttribute('src');}
+  var files=(input.files&&window.FileReader)?Array.prototype.slice.call(input.files,0,4):[];
+  if(span&&files.length){
+    span.textContent=files.length>1?files.length+' photos chosen':files[0].name;
+  }
+  if(box){
+    box.innerHTML='';
+    if(files.length){
+      box.style.display='flex';
+      files.forEach(function(f){
+        var img=document.createElement('img');
+        img.className='lg-photo';img.alt='Photo you picked';
+        box.appendChild(img);
+        var r=new FileReader();
+        r.onload=function(){img.src=r.result;};
+        r.readAsDataURL(f);
+      });
+    }else{box.style.display='none';}
+  }
 }
 if(!window.__lgPrevBound){window.__lgPrevBound=1;
   document.addEventListener('change',function(e){
@@ -12748,17 +12796,27 @@ LG_PREVIEW_JS = """
 <script>
 function lgPhotoPreview(input){
   var form=input.closest('form'); if(!form)return;
-  var prev=form.querySelector('.lg-prev');
+  var box=form.querySelector('.lg-prevs');
   var lab=input.closest('label');
   var span=lab?lab.querySelector('span'):null;
-  if(input.files&&input.files.length){
-    if(span)span.textContent=input.files[0].name;
-    if(prev&&window.FileReader){
-      var r=new FileReader();
-      r.onload=function(){prev.src=r.result;prev.style.display='block';};
-      r.readAsDataURL(input.files[0]);
-    }
-  }else if(prev){prev.style.display='none';prev.removeAttribute('src');}
+  var files=(input.files&&window.FileReader)?Array.prototype.slice.call(input.files,0,4):[];
+  if(span&&files.length){
+    span.textContent=files.length>1?files.length+' photos chosen':files[0].name;
+  }
+  if(box){
+    box.innerHTML='';
+    if(files.length){
+      box.style.display='flex';
+      files.forEach(function(f){
+        var img=document.createElement('img');
+        img.className='lg-photo';img.alt='Photo you picked';
+        box.appendChild(img);
+        var r=new FileReader();
+        r.onload=function(){img.src=r.result;};
+        r.readAsDataURL(f);
+      });
+    }else{box.style.display='none';}
+  }
 }
 if(!window.__lgPrevBound){window.__lgPrevBound=1;
   document.addEventListener('change',function(e){
@@ -12996,15 +13054,16 @@ def lounge_topic(discussion_id):
         "(SELECT COUNT(*) FROM lounge_comments c WHERE c.discussion_id = d.id "
         "AND c.hidden = 0) AS comment_count, "
         "(SELECT COUNT(*) FROM lounge_likes l WHERE l.target_type = 'discussion' "
-        "AND l.target_id = d.id) AS like_count, "
-        "(SELECT p.id FROM lounge_photos p WHERE p.discussion_id = d.id "
-        "AND p.comment_id IS NULL "
-        "ORDER BY p.id LIMIT 1) AS photo_id "
+        "AND l.target_id = d.id) AS like_count "
         "FROM lounge_discussions d JOIN users u ON u.id = d.user_id "
         "WHERE d.id = ?", (discussion_id,)).fetchone()
     if not d:
         return redirect(url_for("lounge_home"))
     d = {k: d[k] for k in d.keys()}
+    d["photo_ids"] = [r["id"] for r in db.execute(
+        "SELECT id FROM lounge_photos WHERE discussion_id = ? "
+        "AND comment_id IS NULL ORDER BY id LIMIT ?",
+        (d["id"], LG_MAX_PHOTOS)).fetchall()]
     lounges = db.execute("SELECT * FROM lounges").fetchall()
     lounges_by_id = {l["id"]: l for l in lounges}
     home = lounges_by_id.get(d["lounge_id"])
@@ -13043,12 +13102,18 @@ def lounge_topic(discussion_id):
         "SELECT c.*, u.name AS author_name, u.position AS author_position, "
         "u.aircraft AS author_aircraft, u.base AS author_base, "
         "(SELECT COUNT(*) FROM lounge_likes l WHERE l.target_type = 'comment' "
-        "AND l.target_id = c.id) AS like_count, "
-        "(SELECT p.id FROM lounge_photos p WHERE p.comment_id = c.id "
-        "ORDER BY p.id LIMIT 1) AS photo_id "
+        "AND l.target_id = c.id) AS like_count "
         "FROM lounge_comments c JOIN users u ON u.id = c.user_id "
         "WHERE c.discussion_id = ? AND c.hidden = 0 ORDER BY c.id",
         (d["id"],)).fetchall()
+    photos_by_comment = {}
+    if comments:
+        marks = ",".join("?" * len(comments))
+        for r in db.execute(
+                "SELECT id, comment_id FROM lounge_photos "
+                f"WHERE comment_id IN ({marks}) ORDER BY id",
+                [c["id"] for c in comments]).fetchall():
+            photos_by_comment.setdefault(r["comment_id"], []).append(r["id"])
     liked_comments = set()
     if user:
         liked_comments = {r["target_id"] for r in db.execute(
@@ -13058,6 +13123,7 @@ def lounge_topic(discussion_id):
     comment_html = []
     for c in comments:
         cd = {k: c[k] for k in c.keys()}
+        cd["photo_ids"] = photos_by_comment.get(cd["id"], [])[:LG_MAX_PHOTOS]
         if user:
             lc = "lg-act on" if cd["id"] in liked_comments else "lg-act"
             c_actions = (
@@ -13086,11 +13152,7 @@ def lounge_topic(discussion_id):
             c_actions = f'<a class="lg-act" href="/register">♥ {cd["like_count"]}</a>'
         c_body = (f'<p class="lg-topic-body">{esc(cd["body"])}</p>'
                   if cd["body"] else "")
-        c_photo = (f'<a href="/lounge-photo/{cd["photo_id"]}" target="_blank" '
-                   f'rel="noopener"><img class="lg-photo" '
-                   f'src="/lounge-photo/{cd["photo_id"]}" '
-                   f'alt="Comment photo" loading="lazy"></a>'
-                   if cd["photo_id"] else "")
+        c_photo = _lg_photos_html(cd["photo_ids"], "Comment photo")
         comment_html.append(
             f'<div class="lg-comment"><div class="lg-topic-head">'
             f'{_avatar_html(cd["user_id"], 30)}'
@@ -13106,9 +13168,9 @@ def lounge_topic(discussion_id):
             f'action="/lounge/topic/{d["id"]}/comment">'
             f'<input type="hidden" name="from" value="{viewing["id"] if viewing else ""}">'
             '<textarea name="body" rows="3" placeholder="Write a reply…"></textarea>'
-            '<label class="lg-file-pick"><span>📷 Add a photo</span>'
-            '<input type="file" name="photo" accept="image/*" class="lg-photo-input" style="display:none"></label>'
-            '<img class="lg-photo lg-prev" alt="Photo you picked" style="display:none">'
+            '<label class="lg-file-pick"><span>📷 Add photos</span>'
+            '<input type="file" name="photo" accept="image/*" class="lg-photo-input" multiple style="display:none"></label>'
+            '<span class="lg-prevs" style="display:none"></span>'
             '<button type="submit">Post comment</button></form></div>')
     else:
         composer = ('<div class="card"><p class="muted">Create an account to '
@@ -13210,7 +13272,7 @@ def lounge_create_topic():
         "INSERT INTO lounge_discussions (lounge_id, user_id, title, body, "
         "category, airport_code) VALUES (?,?,?,?,?,?)",
         (lounge["id"], user["id"], title, body_text, category, code))
-    _lg_save_photo(db, did, request.files.get("photo"))
+    _lg_save_photos(db, did, request.files.getlist("photo"))
     db.execute("INSERT INTO lounge_discussion_follows (user_id, discussion_id) "
                "VALUES (?,?)", (user["id"], did))
     db.commit()
@@ -13227,8 +13289,9 @@ def lounge_topic_edit(discussion_id):
     create-topic validation: title, category and description required;
     an airport-lounge discussion keeps the lounge's code, any other
     discussion's airport tag must canonicalize or be blank. The home
-    lounge does not change; the photo can be added, replaced or
-    removed here (Bobby, 2026-12-30)."""
+    lounge does not change; photos (up to LG_MAX_PHOTOS) can be added
+    or removed individually here (Bobby, 2026-12-30; multiple photos
+    2026-12-31)."""
     user = current_user()
     db = get_db()
     disc = db.execute("SELECT * FROM lounge_discussions WHERE id = ?",
@@ -13238,10 +13301,10 @@ def lounge_topic_edit(discussion_id):
     if disc["user_id"] != user["id"]:
         abort(403)
     home = _lg_lounge(db, disc["lounge_id"])
-    photo_row = db.execute(
+    photo_rows = db.execute(
         "SELECT id FROM lounge_photos WHERE discussion_id = ? "
-        "AND comment_id IS NULL ORDER BY id LIMIT 1",
-        (discussion_id,)).fetchone()
+        "AND comment_id IS NULL ORDER BY id LIMIT ?",
+        (discussion_id, LG_MAX_PHOTOS)).fetchall()
     from_id = request.values.get("from", type=int)
     back_topic = f"/lounge/topic/{discussion_id}"
     if from_id:
@@ -13275,20 +13338,25 @@ def lounge_topic_edit(discussion_id):
                        "body = ?, category = ?, airport_code = ? "
                        "WHERE id = ?",
                        (title, body_text, category, code, discussion_id))
-            # Photo (Bobby, 2026-12-30): replace or remove the
-            # discussion's picture from the edit page. A checked
-            # remove with no replacement deletes it; a valid new
-            # upload replaces it.
-            if request.form.get("remove_photo"):
-                db.execute("DELETE FROM lounge_photos "
-                           "WHERE discussion_id = ? AND comment_id IS NULL",
-                           (discussion_id,))
-            new_photo = request.files.get("photo")
-            if _lg_image_ok(new_photo):
-                db.execute("DELETE FROM lounge_photos "
-                           "WHERE discussion_id = ? AND comment_id IS NULL",
-                           (discussion_id,))
-                _lg_save_photo(db, discussion_id, new_photo)
+            # Photos (Bobby, 2026-12-31: multiple per discussion):
+            # delete each photo whose own Remove box was checked
+            # (scoped to this discussion), then append valid new
+            # uploads up to a total of LG_MAX_PHOTOS.
+            for raw_id in request.form.getlist("remove_photo"):
+                try:
+                    pid = int(raw_id)
+                except (TypeError, ValueError):
+                    continue
+                db.execute("DELETE FROM lounge_photos WHERE id = ? "
+                           "AND discussion_id = ? AND comment_id IS NULL",
+                           (pid, discussion_id))
+            kept = db.execute(
+                "SELECT COUNT(*) AS n FROM lounge_photos "
+                "WHERE discussion_id = ? AND comment_id IS NULL",
+                (discussion_id,)).fetchone()["n"]
+            _lg_save_photos(db, discussion_id,
+                            request.files.getlist("photo"),
+                            room=max(0, LG_MAX_PHOTOS - kept))
             db.commit()
             return redirect(back_topic)
     cat_opts = []
@@ -13311,28 +13379,23 @@ def lounge_topic_edit(discussion_id):
             '<div class="lg-airport-err" id="etAirportErr">That airport '
             'code isn’t recognized — check the code and try again, or '
             'leave it blank.</div>')
-    if photo_row:
-        photo_field = (
-            '<label>Photo</label>'
-            f'<img class="lg-photo" src="/lounge-photo/{photo_row["id"]}" '
-            'alt="Discussion photo">'
-            '<label>Replace photo</label>'
-            '<label class="lg-file-pick"><span>Choose a different photo</span>'
-            '<input type="file" name="photo" accept="image/*" '
-            'class="lg-photo-input" style="display:none"></label>'
-            '<img class="lg-photo lg-prev" alt="Photo you picked" '
-            'style="display:none">'
-            '<label style="display:flex;gap:8px;align-items:center;'
-            'font-weight:400"><input type="checkbox" name="remove_photo" '
-            'value="1" style="width:auto"> Remove the photo</label>')
-    else:
-        photo_field = (
-            '<label>Photo (optional)</label>'
-            '<label class="lg-file-pick"><span>Attach a photo</span>'
-            '<input type="file" name="photo" accept="image/*" '
-            'class="lg-photo-input" style="display:none"></label>'
-            '<img class="lg-photo lg-prev" alt="Photo you picked" '
-            'style="display:none">')
+    existing_html = "".join(
+        '<div style="display:inline-block;margin:0 10px 6px 0;'
+        'vertical-align:top">'
+        f'<img class="lg-photo" src="/lounge-photo/{p["id"]}" '
+        'alt="Discussion photo" style="display:block">'
+        '<label style="display:flex;gap:8px;align-items:center;'
+        'font-weight:400"><input type="checkbox" name="remove_photo" '
+        f'value="{p["id"]}" style="width:auto"> Remove</label></div>'
+        for p in photo_rows)
+    photo_field = (
+        '<label>Photos</label>'
+        f'{existing_html}'
+        '<label>Add photos</label>'
+        '<label class="lg-file-pick"><span>📷 Add photos</span>'
+        '<input type="file" name="photo" accept="image/*" '
+        'class="lg-photo-input" multiple style="display:none"></label>'
+        '<span class="lg-prevs" style="display:none"></span>')
     err_html = f'<div class="error lg-form-err">{esc(err)}</div>' if err else ""
     body = (
         f'<p class="lg-back"><a href="{back_topic}">← Back to the discussion</a></p>'
@@ -13368,12 +13431,13 @@ def lounge_comment(discussion_id):
     disc = db.execute("SELECT * FROM lounge_discussions WHERE id=?",
                       (discussion_id,)).fetchone()
     body_text = request.form.get("body", "").strip()
-    photo_file = request.files.get("photo")
-    has_photo = _lg_image_ok(photo_file)
+    photo_files = [f for f in request.files.getlist("photo")
+                   if _lg_image_ok(f)]
+    has_photo = bool(photo_files)
     if not disc:
         return redirect(url_for("lounge_home"))
     if not body_text and not has_photo:
-        # A reply needs words or a picture (Bobby, 2026-12-30: pictures
+        # A reply needs words or pictures (Bobby, 2026-12-30: pictures
         # in replies). An empty submit just returns to the discussion.
         from_id = request.form.get("from", "")
         suffix = f"?from={from_id}" if from_id.isdigit() else ""
@@ -13382,7 +13446,8 @@ def lounge_comment(discussion_id):
         db, "INSERT INTO lounge_comments (discussion_id, user_id, body) "
         "VALUES (?,?,?)", (discussion_id, user["id"], body_text[:4000]))
     if has_photo:
-        _lg_save_photo(db, discussion_id, photo_file, comment_id=comment_id)
+        _lg_save_photos(db, discussion_id, photo_files,
+                        comment_id=comment_id)
     db.commit()
     try:
         db.execute("INSERT INTO lounge_discussion_follows (user_id, discussion_id) "
@@ -13497,9 +13562,10 @@ def lounge_comment_delete(comment_id):
 def lounge_comment_edit(comment_id):
     """Edit a comment — only its author (Bobby, 2026-12-30, alongside
     discussion editing). The comment must end up with words or a
-    photo: the photo can be added, replaced or removed here, and the
-    body follows the posting cap of 4000 characters. Saving returns
-    to the discussion at its comments."""
+    photo: photos (up to LG_MAX_PHOTOS) can be added or removed
+    individually here (multiple photos 2026-12-31), and the body
+    follows the posting cap of 4000 characters. Saving returns to
+    the discussion at its comments."""
     user = current_user()
     db = get_db()
     row = db.execute("SELECT * FROM lounge_comments WHERE id = ?",
@@ -13514,54 +13580,54 @@ def lounge_comment_edit(comment_id):
     if from_id:
         back_topic += f"?from={from_id}"
     back_comments = back_topic + "#lgComments"
-    photo_row = db.execute(
+    photo_rows = db.execute(
         "SELECT id FROM lounge_photos WHERE comment_id = ? "
-        "ORDER BY id LIMIT 1", (comment_id,)).fetchone()
+        "ORDER BY id LIMIT ?", (comment_id, LG_MAX_PHOTOS)).fetchall()
     err = None
     text = row["body"]
     if request.method == "POST":
         text = request.form.get("body", "").strip()
-        remove_photo = bool(request.form.get("remove_photo"))
-        new_photo = request.files.get("photo")
-        has_new = _lg_image_ok(new_photo)
-        will_have_photo = has_new or (photo_row is not None and not remove_photo)
+        remove_ids = set()
+        for raw_id in request.form.getlist("remove_photo"):
+            try:
+                remove_ids.add(int(raw_id))
+            except (TypeError, ValueError):
+                continue
+        remove_ids &= {p["id"] for p in photo_rows}
+        kept = len(photo_rows) - len(remove_ids)
+        new_files = [f for f in request.files.getlist("photo")
+                     if _lg_image_ok(f)]
+        room = max(0, LG_MAX_PHOTOS - kept)
+        will_have_photo = kept + min(len(new_files), room) > 0
         if not text and not will_have_photo:
             err = "Your comment can’t be empty — add text or a photo."
         else:
             db.execute("UPDATE lounge_comments SET body = ? WHERE id = ?",
                        (text[:4000], comment_id))
-            if has_new:
-                db.execute("DELETE FROM lounge_photos WHERE comment_id = ?",
-                           (comment_id,))
-                _lg_save_photo(db, discussion_id, new_photo,
-                               comment_id=comment_id)
-            elif remove_photo:
-                db.execute("DELETE FROM lounge_photos WHERE comment_id = ?",
-                           (comment_id,))
+            for pid in remove_ids:
+                db.execute("DELETE FROM lounge_photos WHERE id = ? "
+                           "AND comment_id = ?", (pid, comment_id))
+            _lg_save_photos(db, discussion_id, new_files,
+                            comment_id=comment_id, room=room)
             db.commit()
             return redirect(back_comments)
-    if photo_row:
-        photo_field = (
-            '<label>Photo</label>'
-            f'<img class="lg-photo" src="/lounge-photo/{photo_row["id"]}" '
-            'alt="Comment photo">'
-            '<label>Replace photo</label>'
-            '<label class="lg-file-pick"><span>Choose a different photo</span>'
-            '<input type="file" name="photo" accept="image/*" '
-            'class="lg-photo-input" style="display:none"></label>'
-            '<img class="lg-photo lg-prev" alt="Photo you picked" '
-            'style="display:none">'
-            '<label style="display:flex;gap:8px;align-items:center;'
-            'font-weight:400"><input type="checkbox" name="remove_photo" '
-            'value="1" style="width:auto"> Remove the photo</label>')
-    else:
-        photo_field = (
-            '<label>Photo (optional)</label>'
-            '<label class="lg-file-pick"><span>Attach a photo</span>'
-            '<input type="file" name="photo" accept="image/*" '
-            'class="lg-photo-input" style="display:none"></label>'
-            '<img class="lg-photo lg-prev" alt="Photo you picked" '
-            'style="display:none">')
+    existing_html = "".join(
+        '<div style="display:inline-block;margin:0 10px 6px 0;'
+        'vertical-align:top">'
+        f'<img class="lg-photo" src="/lounge-photo/{p["id"]}" '
+        'alt="Comment photo" style="display:block">'
+        '<label style="display:flex;gap:8px;align-items:center;'
+        'font-weight:400"><input type="checkbox" name="remove_photo" '
+        f'value="{p["id"]}" style="width:auto"> Remove</label></div>'
+        for p in photo_rows)
+    photo_field = (
+        '<label>Photos</label>'
+        f'{existing_html}'
+        '<label>Add photos</label>'
+        '<label class="lg-file-pick"><span>📷 Add photos</span>'
+        '<input type="file" name="photo" accept="image/*" '
+        'class="lg-photo-input" multiple style="display:none"></label>'
+        '<span class="lg-prevs" style="display:none"></span>')
     err_html = f'<div class="error lg-form-err">{esc(err)}</div>' if err else ""
     body = (
         f'<p class="lg-back"><a href="{back_comments}">← Back to the discussion</a></p>'
