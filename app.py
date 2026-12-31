@@ -12484,14 +12484,24 @@ def _lg_header_html(db, lounge, viewer, sort, q):
         start_btn = '<a class="lg-primary" href="/register">Start a discussion</a>'
         fol_btn = '<a class="lg-ghost" href="/register">Follow this lounge</a>'
     rm_row = ""
-    if viewer and _is_admin(viewer):
-        rm_row = (
-            f'<div class="lg-admin-row"><form method="post" '
-            f'action="/lounge/{lounge["id"]}/remove" class="lg-remove-form" '
-            f'onsubmit="return confirm(\'Remove this lounge and all of its '
-            f'discussions permanently? This cannot be undone.\')">'
-            f'<button type="submit" class="lg-remove-btn">Remove lounge</button>'
-            f'</form></div>')
+    can_edit_lounge = (viewer and lounge["kind"] == "topic"
+                       and (lounge["created_by"] == viewer["id"]
+                            or _is_admin(viewer)))
+    if can_edit_lounge or (viewer and _is_admin(viewer)):
+        parts = ""
+        if can_edit_lounge:
+            parts += (f'<a class="lg-act lg-act-edit" '
+                      f'href="/lounge/{lounge["id"]}/edit">✎ Edit lounge</a>')
+        if viewer and _is_admin(viewer):
+            parts += (
+                f'<form method="post" action="/lounge/{lounge["id"]}/remove" '
+                f'class="lg-remove-form" style="margin:0" '
+                f'onsubmit="return confirm(\'Remove this lounge and all of '
+                f'its discussions permanently? This cannot be undone.\')">'
+                f'<button type="submit" class="lg-remove-btn">Remove lounge</button>'
+                f'</form>')
+        rm_row = (f'<div class="lg-admin-row" style="display:flex;gap:8px;'
+                  f'align-items:center;flex-wrap:wrap">{parts}</div>')
     tabs = []
     for key, label in LOUNGE_SORTS:
         if not viewer and key in ("following", "saved"):
@@ -13663,6 +13673,75 @@ def lounge_remove(lounge_id):
         _lg_delete_lounge(db, lounge_id)
         db.commit()
     return redirect(url_for("lounge_home"))
+
+
+@app.route("/lounge/<int:lounge_id>/edit", methods=["GET", "POST"])
+@login_required
+def lounge_edit(lounge_id):
+    """Edit a Crew Lounge's name, description and icon — its creator,
+    or Bobby as admin (Bobby, 2026-12-30). Airport lounges are not
+    editable: their name and details come from the airport. Field
+    rules mirror lounge creation (name required, 48 chars; description
+    90 chars, defaulting when empty; icon from the same choices)."""
+    user = current_user()
+    db = get_db()
+    lounge = _lg_lounge(db, lounge_id)
+    if not lounge:
+        return redirect(url_for("lounge_home"))
+    if lounge["kind"] != "topic":
+        return redirect(f"/lounge/{lounge_id}")
+    if lounge["created_by"] != user["id"] and not _is_admin(user):
+        abort(403)
+    back = f"/lounge/{lounge_id}"
+    err = None
+    form = {"name": lounge["name"] or "",
+            "description": lounge["description"] or "",
+            "icon": lounge["icon"] or ""}
+    if request.method == "POST":
+        form = {"name": request.form.get("name", "").strip()[:48],
+                "description": request.form.get("description", "").strip()[:90],
+                "icon": request.form.get("icon", "").strip()}
+        if form["icon"] not in LOUNGE_ICON_CHOICES and form["icon"] != "":
+            form["icon"] = "💬"
+        if not form["name"]:
+            err = "Give the lounge a name first."
+        else:
+            desc = form["description"] or f"A crew lounge about {form['name']}."
+            db.execute("UPDATE lounges SET name = ?, description = ?, "
+                       "icon = ? WHERE id = ?",
+                       (form["name"], desc, form["icon"], lounge_id))
+            db.commit()
+            return redirect(back)
+    cur_icon = form["icon"]
+    icon_btns = ['<button type="button" class="lg-icon-btn lg-no-icon' +
+                 (' on' if cur_icon == "" else "") +
+                 '" data-icon="" aria-label="No icon for this lounge">No icon</button>']
+    for ic in LOUNGE_ICON_CHOICES:
+        icon_btns.append(f'<button type="button" class="lg-icon-btn{" on" if cur_icon == ic else ""}" '
+                         f'data-icon="{ic}" aria-label="Use {ic} as the lounge icon">{ic}</button>')
+    err_html = f'<div class="error lg-form-err">{esc(err)}</div>' if err else ""
+    body = (
+        f'<p class="lg-back"><a href="{back}">← Back to the lounge</a></p>'
+        '<div class="card"><h2>Edit lounge</h2>'
+        f'{err_html}'
+        f'<form method="post" action="/lounge/{lounge_id}/edit">'
+        '<label>Lounge name</label>'
+        f'<input type="text" name="name" maxlength="48" value="{esc(form["name"])}">'
+        '<label>Icon</label>'
+        f'<div class="lg-icon-pick" role="group" aria-label="Pick a lounge icon">{"".join(icon_btns)}</div>'
+        f'<input type="hidden" name="icon" id="elIcon" value="{esc(cur_icon)}">'
+        '<label>Description</label>'
+        f'<textarea name="description" rows="2" maxlength="90">{esc(form["description"])}</textarea>'
+        '<div class="lg-sheet-btns">'
+        f'<a class="lg-ghost" href="{back}">Cancel</a>'
+        '<button type="submit" class="lg-primary">Save changes</button>'
+        '</div></form></div>'
+        "<script>document.querySelectorAll('.lg-icon-btn').forEach(function(b){"
+        "b.addEventListener('click',function(){"
+        "document.querySelectorAll('.lg-icon-btn').forEach(function(x){x.classList.remove('on');});"
+        "b.classList.add('on');"
+        "document.getElementById('elIcon').value=b.getAttribute('data-icon');});});</script>")
+    return page("Crew Lounge", user, body)
 
 
 @app.route("/lounge/<int:lounge_id>/follow", methods=["POST"])
