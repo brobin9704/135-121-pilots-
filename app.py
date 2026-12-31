@@ -12337,7 +12337,7 @@ def _lg_topic_card(db, d, viewer, from_lounge_id, lounges_by_id, full=False):
                 f'<button type="submit" class="{fol_cls}">{fol_label}</button></form>')
         if d["user_id"] == viewer["id"]:
             actions += (f'<a class="lg-act" href="/lounge/topic/{d["id"]}/edit?'
-                        f'from={from_lounge_id}">Edit</a>')
+                        f'from={from_lounge_id}">✎ Edit</a>')
         if d["user_id"] != viewer["id"]:
             actions += (f'<a class="lg-act lg-report-link" href="/lounge/report?'
                         f'target_type=discussion&target_id={d["id"]}&'
@@ -12978,6 +12978,10 @@ def lounge_topic(discussion_id):
                 f'<form method="post" action="/lounge/comment/{cd["id"]}/like" class="lg-act-form">'
                 f'<input type="hidden" name="back" value="{back_url}">'
                 f'<button type="submit" class="{lc}" title="Like">♥ {cd["like_count"]}</button></form>')
+            if cd["user_id"] == user["id"]:
+                c_actions += (
+                    f'<a class="lg-act" href="/lounge/comment/{cd["id"]}/edit?'
+                    f'from={viewing["id"] if viewing else ""}">✎ Edit</a>')
             if cd["user_id"] != user["id"]:
                 c_actions += (
                     f'<a class="lg-act lg-report-link" href="/lounge/report?'
@@ -13333,6 +13337,54 @@ def lounge_comment_delete(comment_id):
     if back.startswith(f"/lounge/topic/{discussion_id}"):
         return redirect(back + "#lgComments")
     return redirect(f"/lounge/topic/{discussion_id}#lgComments")
+
+
+@app.route("/lounge/comment/<int:comment_id>/edit", methods=["GET", "POST"])
+@login_required
+def lounge_comment_edit(comment_id):
+    """Edit a comment — only its author (Bobby, 2026-12-30, alongside
+    discussion editing). Same rule as posting: the body is required
+    and capped at 4000 characters. Saving returns to the discussion
+    at its comments."""
+    user = current_user()
+    db = get_db()
+    row = db.execute("SELECT * FROM lounge_comments WHERE id = ?",
+                     (comment_id,)).fetchone()
+    if not row:
+        return redirect(url_for("lounge_home"))
+    if row["user_id"] != user["id"]:
+        abort(403)
+    discussion_id = row["discussion_id"]
+    from_id = request.values.get("from", type=int)
+    back_topic = f"/lounge/topic/{discussion_id}"
+    if from_id:
+        back_topic += f"?from={from_id}"
+    back_comments = back_topic + "#lgComments"
+    err = None
+    text = row["body"]
+    if request.method == "POST":
+        text = request.form.get("body", "").strip()
+        if not text:
+            err = "Your comment can’t be empty."
+        else:
+            db.execute("UPDATE lounge_comments SET body = ? WHERE id = ?",
+                       (text[:4000], comment_id))
+            db.commit()
+            return redirect(back_comments)
+    err_html = f'<div class="error lg-form-err">{esc(err)}</div>' if err else ""
+    body = (
+        f'<p class="lg-back"><a href="{back_comments}">← Back to the discussion</a></p>'
+        '<div class="card"><h2>Edit comment</h2>'
+        f'{err_html}'
+        f'<form method="post" action="/lounge/comment/{comment_id}/edit">'
+        f'<input type="hidden" name="from" value="{from_id or ""}">'
+        '<label>Your comment</label>'
+        f'<textarea name="body" rows="4">{esc(text)}</textarea>'
+        '<div class="lg-sheet-btns">'
+        f'<a class="lg-ghost" href="{back_comments}">Cancel</a>'
+        '<button type="submit" class="lg-primary">Save changes</button>'
+        '</div></form></div>')
+    return page("Crew Lounge", user, body)
 
 
 @app.route("/lounge/topic/<int:discussion_id>/delete", methods=["POST"])
