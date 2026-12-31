@@ -12609,7 +12609,8 @@ def _lg_overlays_html(db, selected, form, err, overlay):
         f'<textarea name="body" rows="4" placeholder="What should crew know? Times, prices, and how to find it help most.">{esc(form.get("body", ""))}</textarea>'
         '<label>Photo (optional)</label>'
         '<label class="lg-file-pick"><span id="ctPhotoLabel">Attach a photo of the place</span>'
-        '<input type="file" name="photo" accept="image/*" id="ctPhoto" style="display:none"></label>'
+        '<input type="file" name="photo" accept="image/*" id="ctPhoto" class="lg-photo-input" style="display:none"></label>'
+        '<img class="lg-photo lg-prev" alt="Photo you picked" style="display:none">'
         '<div class="lg-sheet-btns"><button type="button" class="lg-ghost" onclick="lgClose(this)">Cancel</button>'
         '<button type="submit" class="lg-primary">Publish topic</button></div>'
         '</form></div></div>')
@@ -12668,6 +12669,25 @@ var ctPhoto=document.getElementById('ctPhoto');
 if(ctPhoto){ctPhoto.addEventListener('change',function(){
   if(ctPhoto.files&&ctPhoto.files.length){document.getElementById('ctPhotoLabel').textContent=ctPhoto.files[0].name;}
 });}
+function lgPhotoPreview(input){
+  var form=input.closest('form'); if(!form)return;
+  var prev=form.querySelector('.lg-prev');
+  var lab=input.closest('label');
+  var span=lab?lab.querySelector('span'):null;
+  if(input.files&&input.files.length){
+    if(span)span.textContent=input.files[0].name;
+    if(prev&&window.FileReader){
+      var r=new FileReader();
+      r.onload=function(){prev.src=r.result;prev.style.display='block';};
+      r.readAsDataURL(input.files[0]);
+    }
+  }else if(prev){prev.style.display='none';prev.removeAttribute('src');}
+}
+if(!window.__lgPrevBound){window.__lgPrevBound=1;
+  document.addEventListener('change',function(e){
+    if(e.target&&e.target.classList&&e.target.classList.contains('lg-photo-input')){lgPhotoPreview(e.target);}
+  });
+}
 var LG_AIRPORT_LOUNGES=__AIRPORT_LOUNGES__;
 function lgAirportWire(inputId,suggestId,matchId,errId){
   var input=document.getElementById(inputId),sug=document.getElementById(suggestId),
@@ -12710,6 +12730,29 @@ if(ctLounge){
   };
   ctLounge.addEventListener('change',prefillAirport);
   prefillAirport();
+}
+</script>"""
+
+LG_PREVIEW_JS = """
+<script>
+function lgPhotoPreview(input){
+  var form=input.closest('form'); if(!form)return;
+  var prev=form.querySelector('.lg-prev');
+  var lab=input.closest('label');
+  var span=lab?lab.querySelector('span'):null;
+  if(input.files&&input.files.length){
+    if(span)span.textContent=input.files[0].name;
+    if(prev&&window.FileReader){
+      var r=new FileReader();
+      r.onload=function(){prev.src=r.result;prev.style.display='block';};
+      r.readAsDataURL(input.files[0]);
+    }
+  }else if(prev){prev.style.display='none';prev.removeAttribute('src');}
+}
+if(!window.__lgPrevBound){window.__lgPrevBound=1;
+  document.addEventListener('change',function(e){
+    if(e.target&&e.target.classList&&e.target.classList.contains('lg-photo-input')){lgPhotoPreview(e.target);}
+  });
 }
 </script>"""
 
@@ -13053,7 +13096,8 @@ def lounge_topic(discussion_id):
             f'<input type="hidden" name="from" value="{viewing["id"] if viewing else ""}">'
             '<textarea name="body" rows="3" placeholder="Write a reply…"></textarea>'
             '<label class="lg-file-pick"><span>📷 Add a photo</span>'
-            '<input type="file" name="photo" accept="image/*" style="display:none"></label>'
+            '<input type="file" name="photo" accept="image/*" class="lg-photo-input" style="display:none"></label>'
+            '<img class="lg-photo lg-prev" alt="Photo you picked" style="display:none">'
             '<button type="submit">Post comment</button></form></div>')
     else:
         composer = ('<div class="card"><p class="muted">Create an account to '
@@ -13068,6 +13112,7 @@ def lounge_topic(discussion_id):
             + ("".join(comment_html) if comment_html
                else '<p class="muted lg-comment-empty">No comments yet — be the first to reply.</p>')
             + '</div>' + composer)
+    body += LG_PREVIEW_JS
     if user:
         return page("Crew Lounge", user, body)
     return _lounge_public_page(body)
@@ -13263,7 +13308,9 @@ def lounge_topic_edit(discussion_id):
             '<label>Replace photo</label>'
             '<label class="lg-file-pick"><span>Choose a different photo</span>'
             '<input type="file" name="photo" accept="image/*" '
-            'style="display:none"></label>'
+            'class="lg-photo-input" style="display:none"></label>'
+            '<img class="lg-photo lg-prev" alt="Photo you picked" '
+            'style="display:none">'
             '<label style="display:flex;gap:8px;align-items:center;'
             'font-weight:400"><input type="checkbox" name="remove_photo" '
             'value="1" style="width:auto"> Remove the photo</label>')
@@ -13272,7 +13319,9 @@ def lounge_topic_edit(discussion_id):
             '<label>Photo (optional)</label>'
             '<label class="lg-file-pick"><span>Attach a photo</span>'
             '<input type="file" name="photo" accept="image/*" '
-            'style="display:none"></label>')
+            'class="lg-photo-input" style="display:none"></label>'
+            '<img class="lg-photo lg-prev" alt="Photo you picked" '
+            'style="display:none">')
     err_html = f'<div class="error lg-form-err">{esc(err)}</div>' if err else ""
     body = (
         f'<p class="lg-back"><a href="{back_topic}">← Back to the discussion</a></p>'
@@ -13488,7 +13537,9 @@ def lounge_comment_edit(comment_id):
             '<label>Replace photo</label>'
             '<label class="lg-file-pick"><span>Choose a different photo</span>'
             '<input type="file" name="photo" accept="image/*" '
-            'style="display:none"></label>'
+            'class="lg-photo-input" style="display:none"></label>'
+            '<img class="lg-photo lg-prev" alt="Photo you picked" '
+            'style="display:none">'
             '<label style="display:flex;gap:8px;align-items:center;'
             'font-weight:400"><input type="checkbox" name="remove_photo" '
             'value="1" style="width:auto"> Remove the photo</label>')
@@ -13497,7 +13548,9 @@ def lounge_comment_edit(comment_id):
             '<label>Photo (optional)</label>'
             '<label class="lg-file-pick"><span>Attach a photo</span>'
             '<input type="file" name="photo" accept="image/*" '
-            'style="display:none"></label>')
+            'class="lg-photo-input" style="display:none"></label>'
+            '<img class="lg-photo lg-prev" alt="Photo you picked" '
+            'style="display:none">')
     err_html = f'<div class="error lg-form-err">{esc(err)}</div>' if err else ""
     body = (
         f'<p class="lg-back"><a href="{back_comments}">← Back to the discussion</a></p>'
@@ -13512,7 +13565,7 @@ def lounge_comment_edit(comment_id):
         '<div class="lg-sheet-btns">'
         f'<a class="lg-ghost" href="{back_comments}">Cancel</a>'
         '<button type="submit" class="lg-primary">Save changes</button>'
-        '</div></form></div>')
+        '</div></form></div>' + LG_PREVIEW_JS)
     return page("Crew Lounge", user, body)
 
 
