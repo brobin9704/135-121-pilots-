@@ -2661,6 +2661,7 @@ html.light .loc-card .muted{color:#F1F5F9}
 html.light .loc-card a{color:#60B9FF}
 html.light .loc-card .ghost-btn{color:#fff;border-color:rgba(255,255,255,.5)}
 html.light .rev-prompt{background:rgba(255,255,255,.14);border-color:rgba(212,175,113,.65)}
+html.light .loc-card .rev-title{color:#D4AF71}
 html.light .rev-sub{color:#F1F5F9}
 html.light .loc-card .rev-row{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.35);color:#fff}
 html.light .rev-chev{color:#856126}
