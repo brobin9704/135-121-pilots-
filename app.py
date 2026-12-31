@@ -4759,9 +4759,12 @@ def _username_error(db, username, exclude_id=None):
 
 def _send_verification(db, user_id, name, email):
     """Create a fresh 24-hour verification token and email the link.
+    Earlier unexpired tokens for the same account stay valid: deleting
+    them on every send meant a member who re-registered or re-requested
+    a link killed the link in the email they already had open, and their
+    tap showed 'Link expired' seconds after the email arrived.
     Returns True when the email was sent."""
     import secrets, time
-    db.execute("DELETE FROM email_verifications WHERE user_id = ?", (user_id,))
     token = secrets.token_urlsafe(32)
     db.execute("INSERT INTO email_verifications (user_id, token_hash, expires_at) VALUES (?,?,?)",
                (user_id, _hash_reset_token(token), int(time.time()) + 86400))
@@ -4810,7 +4813,7 @@ def verify_email(token):
                     '<p>Tap the button below to finish creating your account.</p>'
                     '<form method="post"><button type="submit">Verify my email</button></form></div>')
     db.execute("UPDATE users SET email_verified=1 WHERE id=?", (row["user_id"],))
-    db.execute("DELETE FROM email_verifications WHERE id=?", (row["id"],))
+    db.execute("DELETE FROM email_verifications WHERE user_id=?", (row["user_id"],))
     db.commit()
     session.permanent = True
     session["user_id"] = row["user_id"]
