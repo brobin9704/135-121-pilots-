@@ -2733,6 +2733,7 @@ html.light .lg-remove-btn{color:#C62828;border-color:rgba(198,40,40,.45)}
 .lg-act-form{margin:0;display:inline-flex}
 .lg-act{background:var(--accent-soft);border:1px solid var(--border);color:var(--text);border-radius:999px;padding:7px 13px;font-size:14px;font-weight:600;cursor:pointer;text-decoration:none;width:auto;min-height:36px;display:inline-flex;align-items:center;box-sizing:border-box}
 .lg-act.on{background:rgba(212,175,113,.18);border-color:rgba(212,175,113,.55);color:var(--gold)}
+.lg-act-edit{background:rgba(212,175,113,.18);border-color:rgba(212,175,113,.55);color:var(--gold)}
 .lg-report-link{margin-left:auto}
 .lg-push{margin-left:auto}
 .lg-comments{display:grid;gap:9px;margin-top:14px;scroll-margin-top:84px}
@@ -2794,6 +2795,7 @@ html.light .lg-chip{background:#EEF3F8;border-color:#D6E0EA}
 html.light .lg-chip-air{background:#16334D;color:#D4AF71;border-color:#D4AF71}
 html.light .lg-act{background:#EEF3F8;border-color:#D6E0EA;color:#071B2E}
 html.light .lg-act.on{background:rgba(133,97,38,.10);border-color:#856126;color:#856126}
+html.light .lg-act-edit{background:rgba(133,97,38,.10);border-color:#856126;color:#856126}
 html.light .lg-sheet{background:#fff}
 html.light .lg-no-icon{color:#071B2E}
 html.light .lg-suggest-row{background:#EEF3F8;color:#071B2E;border-color:#D6E0EA}
@@ -12336,7 +12338,7 @@ def _lg_topic_card(db, d, viewer, from_lounge_id, lounges_by_id, full=False):
                 f'<input type="hidden" name="back" value="{back}">'
                 f'<button type="submit" class="{fol_cls}">{fol_label}</button></form>')
         if d["user_id"] == viewer["id"]:
-            actions += (f'<a class="lg-act" href="/lounge/topic/{d["id"]}/edit?'
+            actions += (f'<a class="lg-act lg-act-edit" href="/lounge/topic/{d["id"]}/edit?'
                         f'from={from_lounge_id}">✎ Edit</a>')
         if d["user_id"] != viewer["id"]:
             actions += (f'<a class="lg-act lg-report-link" href="/lounge/report?'
@@ -12980,7 +12982,7 @@ def lounge_topic(discussion_id):
                 f'<button type="submit" class="{lc}" title="Like">♥ {cd["like_count"]}</button></form>')
             if cd["user_id"] == user["id"]:
                 c_actions += (
-                    f'<a class="lg-act" href="/lounge/comment/{cd["id"]}/edit?'
+                    f'<a class="lg-act lg-act-edit" href="/lounge/comment/{cd["id"]}/edit?'
                     f'from={viewing["id"] if viewing else ""}">✎ Edit</a>')
             if cd["user_id"] != user["id"]:
                 c_actions += (
