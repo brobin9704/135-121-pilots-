@@ -3079,10 +3079,19 @@ LOCMAP_JS = """
     say('');
     if(pendingFriends){ pendingFriends=false; showFriends(); }
   }
+  function bfGetPos(ok,err){
+    var fresh=false;
+    function fail(e){
+      if((e&&e.code===1)||fresh){ err(e); return; }
+      fresh=true;
+      navigator.geolocation.getCurrentPosition(ok,err,{enableHighAccuracy:true,timeout:20000,maximumAge:0});
+    }
+    navigator.geolocation.getCurrentPosition(ok,fail,{enableHighAccuracy:false,timeout:8000,maximumAge:300000});
+  }
   function locate(){
     if(!navigator.geolocation){ say('Location is not available on this device.'); return; }
     say('Getting your location…');
-    navigator.geolocation.getCurrentPosition(function(pos){
+    bfGetPos(function(pos){
       withProvider(function(){
         if(provider==='g')locateGoogle(pos);
         else locateLeaflet(pos);
@@ -3090,7 +3099,7 @@ LOCMAP_JS = """
     },function(err){
       pendingFriends=false;
       say(err.code===1?'Location permission was denied.':'Could not get your location. Try again.');
-    },{enableHighAccuracy:true,timeout:15000,maximumAge:0});
+    });
   }
   btn.addEventListener('click',locate);
   if(fbtn)fbtn.addEventListener('click',function(){ if(friendsOn)hideFriends(); else showFriends(); });
@@ -3121,7 +3130,7 @@ FINDME_JS = """<script>
     btn.disabled=true; var orig=btn.textContent; btn.textContent='Locating…';
     list.innerHTML='';
     function done(){ btn.disabled=false; btn.textContent=orig; }
-    navigator.geolocation.getCurrentPosition(function(pos){
+    function onPos(pos){
       fetch('/nearby-airports?lat='+pos.coords.latitude+'&lon='+pos.coords.longitude+'&radius=20')
         .then(function(r){ return r.json(); })
         .then(function(d){
@@ -3144,11 +3153,15 @@ FINDME_JS = """<script>
           done();
         })
         .catch(function(){ say('Lookup failed. Type the airport code instead.'); done(); });
-    },function(err){
+    }
+    function onErr(err){
       var why=err.code===1?'permission denied':err.code===2?'unavailable':err.code===3?'timed out':'unavailable';
       say('Could not get your location ('+why+'). Type the airport code instead.');
       done();
-    },{enableHighAccuracy:true,timeout:12000,maximumAge:60000});
+    }
+    var fresh=false;
+    function onFail(err){ if((err&&err.code===1)||fresh){ onErr(err); return; } fresh=true; navigator.geolocation.getCurrentPosition(onPos,onErr,{enableHighAccuracy:true,timeout:20000,maximumAge:0}); }
+    navigator.geolocation.getCurrentPosition(onPos,onFail,{enableHighAccuracy:false,timeout:8000,maximumAge:300000});
   });
 })();
 </script>"""
@@ -8423,16 +8436,27 @@ def at_location_section(kind, user):
           // Paint the feedback first (same 80ms beat as the airport form):
           // iOS WebView will not repaint mid-task before the GPS wait.
           setTimeout(function(){{
-          navigator.geolocation.getCurrentPosition(function(pos){{
+          var onPos = function(pos){{
             msg.textContent = 'Searching near you — this can take a few seconds.';
             document.getElementById('gps_lat_{kind}').value = pos.coords.latitude;
             document.getElementById('gps_lon_{kind}').value = pos.coords.longitude;
             setTimeout(function(){{ document.getElementById('gps_form_{kind}').submit(); }}, 80);
-          }}, function(){{
+          }};
+          var onErr = function(err){{
             btn.disabled = false;
             btn.textContent = '{esc(btn_label)}';
-            msg.textContent = 'Location unavailable — allow location access for this site and try again.';
-          }}, {{timeout: 15000, maximumAge: 60000}});
+            msg.textContent = (err && err.code === 1) ? 'Location is off for BtwnFlghts — allow location access for the app (or this site in your browser) and try again.'
+              : (err && err.code === 3) ? 'Location took too long — tap again to retry.'
+              : 'Your phone could not get a location fix — give it a moment and try again.';
+          }};
+          var triedFresh = false;
+          var onFail = function(err){{
+            if ((err && err.code === 1) || triedFresh) {{ onErr(err); return; }}
+            triedFresh = true;
+            msg.textContent = 'Still getting your location…';
+            navigator.geolocation.getCurrentPosition(onPos, onErr, {{enableHighAccuracy: true, timeout: 20000, maximumAge: 0}});
+          }};
+          navigator.geolocation.getCurrentPosition(onPos, onFail, {{enableHighAccuracy: false, timeout: 8000, maximumAge: 300000}});
           }}, 80);
         }});
       }})();
