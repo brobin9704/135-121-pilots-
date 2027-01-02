@@ -2334,6 +2334,16 @@ input:disabled{opacity:.55}
 .check-badge{display:inline-flex;align-items:center;background:rgba(45,212,191,.16);border:1px solid rgba(45,212,191,.5);color:var(--success);border-radius:999px;padding:4px 12px;font-size:12.5px;font-weight:700;white-space:nowrap}
 .ap-chip{display:block;width:100%;text-align:left;margin:4px 0;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--accent-soft);color:var(--text);font-size:15px;font-weight:400;cursor:pointer;box-sizing:border-box;min-height:44px}
 .ap-chip strong{color:var(--link)}
+.dest-wrap{position:relative}
+.dest-suggest{position:absolute;left:0;right:0;top:100%;z-index:30;background:var(--card);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);padding:6px;max-height:320px;overflow:auto}
+.dest-suggest .ap-chip{margin:2px 0}
+.dest-detail{color:var(--text-2);font-size:13px}
+.dest-chips{display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 10px}
+.dest-chip{width:auto;padding:8px 14px;border:1px solid var(--border);border-radius:999px;background:var(--accent-soft);color:var(--text);font-weight:700;cursor:pointer;min-height:40px}
+.dest-radii{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 10px}
+.dest-radii label{flex:1;min-width:64px;text-align:center;padding:10px 4px;border:1px solid var(--border);border-radius:999px;background:var(--chip-bg);color:var(--text);font-weight:700;cursor:pointer;box-sizing:border-box}
+.dest-radii label.on{background:var(--primary);color:#fff;border-color:transparent}
+.dest-radii input{position:absolute;opacity:0;width:1px;height:1px;min-width:0;min-height:0;margin:0;padding:0;border:0}
 .fbo-row{display:flex;align-items:flex-start;gap:12px;padding:12px 0;border-top:1px solid var(--border-soft)}
 .fbo-row:first-child{border-top:0}
 .fbo-main{flex:1;min-width:0}
@@ -8330,8 +8340,327 @@ def _restore_last_search(user_id, kind):
     return (centre, results, None, row["radius"], place)
 
 
-def at_location_section(kind, user):
+# ---------------------------------------------------------------- destination search (Hotels)
+# Bobby's destination-search spec (2027-01-02, from the approved
+# rendition): a member can search hotels around ANY destination — a
+# city/state or an airport — with distances measured from that
+# destination, at 5 / 10 / 25 / 50 miles. No stay (date / nights)
+# inputs, and a manually picked destination is never overridden by GPS.
+DEST_RADII = (5, 10, 25, 50)
+
+def _destination_suggestions(q, limit=8):
+    """Autocomplete for the Hotels destination search: US cities from the
+    bundled dataset plus airports from AIRPORT_COORDS, matched on the
+    typed text. Each suggestion carries the coordinates the search will
+    run from and the centre label the results header/badges will show."""
+    q = (q or "").strip()
+    if len(q) < 2:
+        return []
+    qu, ql = q.upper(), q.lower()
+    out = []
+    seen = set()
+
+    def _emit(code, alat, alon, acity, aname):
+        key = (round(alat, 4), round(alon, 4))
+        if key in seen:
+            return
+        seen.add(key)
+        out.append({"label": f"{aname} ({code})", "detail": f"Airport · {acity}",
+                    "lat": alat, "lon": alon, "display": f"{code} · {acity}"})
+
+    # An exact airport code (IATA or ICAO) is the strongest signal.
+    if qu in AIRPORT_COORDS:
+        lat, lon, city, name = AIRPORT_COORDS[qu]
+        seen.add((round(lat, 4), round(lon, 4)))
+        out.append({"label": f"{name} ({qu})", "detail": f"Airport · {city}",
+                    "lat": lat, "lon": lon, "display": f"{qu} · {city}"})
+    # Airports grouped by match strength: in the typed city first, then
+    # code prefix, then name substring. IATA and ICAO keys describe the
+    # same field (DFW / KDFW) — dedupe by location, keep the shorter code.
+    ap_city, ap_code, ap_name = {}, {}, {}
+    for code, vals in AIRPORT_COORDS.items():
+        if code == qu:
+            continue
+        alat, alon, acity, aname = vals
+        if acity.lower() == ql or acity.lower().startswith(ql):
+            bucket = ap_city
+        elif code.startswith(qu):
+            bucket = ap_code
+        elif ql in aname.lower():
+            bucket = ap_name
+        else:
+            continue
+        key = (round(alat, 4), round(alon, 4))
+        cur = bucket.get(key)
+        if cur is None or len(code) < len(cur[0]):
+            bucket[key] = (code, alat, alon, acity, aname)
+
+    def _ap_rows(bucket, cap):
+        # 3-letter (IATA) codes first — those are the fields members mean.
+        rows = sorted(bucket.values(), key=lambda v: (len(v[0]) != 3, v[4]))
+        return rows[:cap]
+
+    for code, alat, alon, acity, aname in _ap_rows(ap_city, 4):
+        _emit(code, alat, alon, acity, aname)
+    # Cities: "City, ST" narrows to one state; a bare city matches by
+    # prefix. Same-name cities (the Dallases, the Springfields) are
+    # ranked by how many same-named airports sit near them — for a crew
+    # app, the one with the airports is the one being typed.
+    cities = load_us_cities()
+    city_part, state_code = ql, None
+    if "," in q:
+        cpart, _, spart = q.partition(",")
+        city_part = cpart.strip().lower()
+        sp = spart.strip().upper()
+        if sp in cities:
+            state_code = sp
+        else:
+            state_code = {v.upper(): k for k, v in US_STATES}.get(spart.strip().upper())
+    by_city_name = {}
+    for vals in AIRPORT_COORDS.values():
+        by_city_name.setdefault(vals[2].lower(), []).append((vals[0], vals[1]))
+
+    def _near_count(cname, coords):
+        n = 0
+        for alat, alon in by_city_name.get(cname.lower(), []):
+            if haversine_miles(coords[0], coords[1], alat, alon) <= 25:
+                n += 1
+        return n
+
+    city_hits = []
+    for st, cmap in cities.items():
+        if state_code and st != state_code:
+            continue
+        for cname, coords in cmap.items():
+            if cname.lower() == city_part:
+                city_hits.append((0, cname, st, coords))
+            elif cname.lower().startswith(city_part):
+                city_hits.append((1, cname, st, coords))
+    city_hits.sort(key=lambda h: (h[0], h[1], h[2]))
+    city_hits = city_hits[:12]
+    city_hits.sort(key=lambda h: (h[0], -_near_count(h[1], h[3]), h[1], h[2]))
+    for _rank, cname, st, coords in city_hits[:4]:
+        out.append({"label": f"{cname}, {st}", "detail": "City",
+                    "lat": coords[0], "lon": coords[1], "display": f"{cname}, {st}"})
+    for bucket in (ap_code, ap_name):
+        for code, alat, alon, acity, aname in _ap_rows(bucket, limit):
+            _emit(code, alat, alon, acity, aname)
+    return out[:limit]
+
+
+def _resolve_destination(text):
+    """Resolve a typed destination (no autocomplete pick) to
+    (lat, lon, display, city_hint), or None. Tries an airport code, then
+    the bundled city dataset, then the Nominatim geocoder the check-in
+    flow already uses."""
+    t = (text or "").strip()
+    if not t:
+        return None
+    code = t.upper()
+    if code in AIRPORT_COORDS:
+        lat, lon, city, _name = AIRPORT_COORDS[code]
+        return lat, lon, f"{code} · {city}", city
+    cities = load_us_cities()
+    city_part, state_code = t, None
+    if "," in t:
+        cpart, _, spart = t.partition(",")
+        city_part = cpart.strip()
+        sp = spart.strip().upper()
+        if sp in cities:
+            state_code = sp
+        else:
+            state_code = {v.upper(): k for k, v in US_STATES}.get(spart.strip().upper())
+    matches = []
+    for st, cmap in cities.items():
+        if state_code and st != state_code:
+            continue
+        for cname, coords in cmap.items():
+            if cname.lower() == city_part.lower():
+                matches.append((cname, st, coords))
+    if len(matches) == 1:
+        cname, st, coords = matches[0]
+        return coords[0], coords[1], f"{cname}, {st}", cname
+    got = geocode_place(t)
+    if got:
+        glat, glon, _disp = got
+        return glat, glon, t, city_part
+    return None
+
+
+@app.route("/destination-suggest")
+@login_required
+def destination_suggest():
+    """Autocomplete JSON for the Hotels destination search. Nothing is stored."""
+    return jsonify({"suggestions": _destination_suggestions(request.args.get("q", ""))})
+
+
+def destination_search_section(user):
+    """Hotels-only destination search card + its POST handling.
+
+    Results render on the POST like the GPS search, but are NOT written
+    to search_cache: that single row per member+kind is gated to the
+    member's check-in area by _restore_last_search, and saving a far-off
+    destination there would evict the member's current-area results and
+    change what page-open restore shows. A repeat destination search at
+    the exact same centre + radius still reuses the read-only
+    _gps_cache_lookup, like the other searches."""
+    data = None
+    dest_error = None
+    dest_text = ""
+    dest_display = ""
+    dest_lat = ""
+    dest_lon = ""
+    radius = 25
+    if request.method == "POST" and request.form.get("dest") == "1":
+        try:
+            radius = int(request.form.get("dest_radius", "25"))
+        except (TypeError, ValueError):
+            radius = 25
+        if radius not in DEST_RADII:
+            radius = 25
+        dest_text = (request.form.get("dest_q") or "").strip()
+        lat = lon = None
+        display = ""
+        city_hint = ""
+        try:
+            plat = float(request.form.get("dest_lat", ""))
+            plon = float(request.form.get("dest_lon", ""))
+            if -90 <= plat <= 90 and -180 <= plon <= 180:
+                lat, lon = plat, plon
+                display = (request.form.get("dest_display") or "").strip() or dest_text
+        except (TypeError, ValueError):
+            lat = lon = None
+        if lat is None:
+            resolved = _resolve_destination(dest_text)
+            if resolved:
+                lat, lon, display, city_hint = resolved
+        if lat is None:
+            dest_error = ("Could not find that destination — pick a suggestion "
+                          "from the list, or check the spelling.")
+        else:
+            dest_display = display
+            dest_lat, dest_lon = f"{lat}", f"{lon}"
+            # Nearest airport to the destination gives the attach /
+            # Add-review buttons their place context, like the GPS path.
+            code, city, _name, _dist = nearest_airport_for(lat, lon)
+            place = {"airport_code": code or "", "city": city or ""}
+            if not city_hint:
+                city_hint = city or ""
+            cached = _gps_cache_lookup(user["id"], "hotel", lat, lon, radius)
+            if cached is not None:
+                data = ((lat, lon, display), cached, None, radius, place)
+            else:
+                centre, results, error = places_at_coords_display(
+                    lat, lon, radius, "hotel", display=display, city_hint=city_hint)
+                data = (centre, results, error, radius, place)
+    chips = ""
+    for chip_code in ("ORD", "DTW", "ATL", "DEN", "KMOB"):
+        if chip_code in AIRPORT_COORDS:
+            clat, clon, ccity, cname = AIRPORT_COORDS[chip_code]
+            chips += (f'<button type="button" class="dest-chip" data-lat="{clat}" data-lon="{clon}" '
+                      f'data-display="{esc(chip_code)} · {esc(ccity)}" '
+                      f'data-label="{esc(cname)} ({chip_code})">{chip_code}</button>')
+    radii = ""
+    for r in DEST_RADII:
+        on = " on" if r == radius else ""
+        chk = " checked" if r == radius else ""
+        radii += (f'<label class="dest-radius{on}"><input type="radio" name="dest_radius" '
+                  f'value="{r}"{chk}>{r} mi</label>')
+    err_html = f'<div class="error">{esc(dest_error)}</div>' if dest_error else ""
+    card = f"""<div class="card"><h2>Search hotels anywhere</h2>
+      <p class="muted">Planning ahead? Search hotels around any destination — distances are measured from the destination you pick, never from your current location, and your pick is never overridden by GPS.</p>
+      <form method="post" action="{url_for('hotels')}" id="dest_form">
+      <input type="hidden" name="dest" value="1">
+      <input type="hidden" name="dest_lat" id="dest_lat" value="{esc(dest_lat)}">
+      <input type="hidden" name="dest_lon" id="dest_lon" value="{esc(dest_lon)}">
+      <input type="hidden" name="dest_display" id="dest_display" value="{esc(dest_display)}">
+      <div class="dest-wrap">
+      <input type="search" name="dest_q" id="dest_q" placeholder="City, state — or airport code (DFW, KMOB…)" autocomplete="off" value="{esc(dest_text)}" style="font-size:16px">
+      <div class="dest-suggest" id="dest_suggest" style="display:none"></div>
+      </div>
+      <div class="dest-chips">{chips}</div>
+      <div class="dest-radii" id="dest_radii">{radii}</div>
+      <p><button type="submit" id="dest_btn">Search hotels</button>
+      <span class="muted" id="dest_msg"></span></p>
+      </form>{err_html}</div>
+      <script>
+      (function(){{
+        var q = document.getElementById('dest_q');
+        var list = document.getElementById('dest_suggest');
+        var latEl = document.getElementById('dest_lat');
+        var lonEl = document.getElementById('dest_lon');
+        var dispEl = document.getElementById('dest_display');
+        var form = document.getElementById('dest_form');
+        var msg = document.getElementById('dest_msg');
+        var btn = document.getElementById('dest_btn');
+        if (!q || !form) return;
+        var timer = null;
+        function hide(){{ list.style.display = 'none'; list.innerHTML = ''; }}
+        function pick(s){{
+          q.value = s.label; latEl.value = s.lat; lonEl.value = s.lon; dispEl.value = s.display; hide();
+        }}
+        function show(items){{
+          if (!items.length) {{ hide(); return; }}
+          list.innerHTML = '';
+          items.forEach(function(s){{
+            var b = document.createElement('button');
+            b.type = 'button'; b.className = 'ap-chip';
+            var strong = document.createElement('strong'); strong.textContent = s.label;
+            var det = document.createElement('span'); det.className = 'dest-detail'; det.textContent = ' · ' + s.detail;
+            b.appendChild(strong); b.appendChild(det);
+            b.addEventListener('click', function(){{ pick(s); }});
+            list.appendChild(b);
+          }});
+          list.style.display = 'block';
+        }}
+        q.addEventListener('input', function(){{
+          latEl.value = ''; lonEl.value = ''; dispEl.value = '';
+          var v = q.value.trim();
+          if (v.length < 2) {{ hide(); return; }}
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(function(){{
+            fetch('/destination-suggest?q=' + encodeURIComponent(v))
+              .then(function(r){{ return r.json(); }})
+              .then(function(d){{ if (q.value.trim() === v) show(d.suggestions || []); }})
+              .catch(function(){{ hide(); }});
+          }}, 250);
+        }});
+        document.addEventListener('click', function(e){{
+          if (e.target !== q && !list.contains(e.target)) hide();
+        }});
+        document.querySelectorAll('.dest-chip').forEach(function(ch){{
+          ch.addEventListener('click', function(){{
+            q.value = ch.getAttribute('data-label');
+            latEl.value = ch.getAttribute('data-lat');
+            lonEl.value = ch.getAttribute('data-lon');
+            dispEl.value = ch.getAttribute('data-display');
+            if (form.requestSubmit) form.requestSubmit(); else form.submit();
+          }});
+        }});
+        var radii = document.querySelectorAll('.dest-radius');
+        radii.forEach(function(lab){{
+          lab.addEventListener('click', function(){{
+            radii.forEach(function(x){{ x.classList.remove('on'); }});
+            lab.classList.add('on');
+          }});
+        }});
+        form.addEventListener('submit', function(){{
+          if (btn.disabled) return;
+          btn.disabled = true;
+          btn.textContent = 'Searching…';
+          msg.textContent = 'Searching near ' + (dispEl.value || q.value) + ' — this can take a few seconds.';
+        }});
+      }})();
+      </script>"""
+    return card, data
+
+
+def at_location_section(kind, user, has_results=False):
     """GPS + airport search card. One Search button per source.
+    has_results: another section (the Hotels destination search) already
+    put results on this page, so the name filter stays enabled and the
+    "Nothing loaded yet" box stays hidden even when this section's own
+    data is empty.
     GPS coordinates are used for that one search only — never stored as a
     location, no tracking. A repeat Search at the same spot reuses the
     cached results, and the last search is re-shown on page open while
@@ -8391,8 +8720,8 @@ def at_location_section(kind, user):
                     centre = (centre[0], centre[1], display)
                 data = (centre, results, error, radius, place)
     btn_label = "Search again" if (searched or data) else f"Search {kind}s near me"
-    bar_state = "" if data else "disabled"
-    empty = "" if data else ('<div class="search-empty"><p><strong>Nothing loaded yet.</strong></p>'
+    bar_state = "" if (data or has_results) else "disabled"
+    empty = "" if (data or has_results) else ('<div class="search-empty"><p><strong>Nothing loaded yet.</strong></p>'
                              '<p class="muted">Tap Search to find places near your current location.</p></div>')
     airport_block = ""
     _ci = current_checkin(user["id"])
@@ -8912,9 +9241,12 @@ def hotels():
     sort = request.args.get("sort", "new")
     tag = request.args.get("tag", "")
     mode = request.args.get("mode", "contains")
-    card, data, _ = at_location_section("hotel", user)
+    dest_card, dest_data = destination_search_section(user)
+    card, data, _ = at_location_section("hotel", user, has_results=dest_data is not None)
+    if dest_data is not None:
+        data = dest_data
     ext = external_results_html("hotel", data, user) if data else ""
-    body = card + ext + saved_reviews_section("hotel", user, q, scope, sort, tag, mode=mode)
+    body = dest_card + card + ext + saved_reviews_section("hotel", user, q, scope, sort, tag, mode=mode)
     return page("Hotels", user, body)
 
 @app.route("/restaurants", methods=["GET", "POST"])
