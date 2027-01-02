@@ -2338,8 +2338,10 @@ input:disabled{opacity:.55}
 .dest-suggest{position:absolute;left:0;right:0;top:100%;z-index:30;background:var(--card);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);padding:6px;max-height:320px;overflow:auto}
 .dest-suggest .ap-chip{margin:2px 0}
 .dest-detail{color:var(--text-2);font-size:13px}
-.dest-chips{display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 10px}
-.dest-chip{width:auto;padding:8px 14px;border:1px solid var(--border);border-radius:999px;background:var(--accent-soft);color:var(--text);font-weight:700;cursor:pointer;min-height:40px}
+.mode-toggle{display:flex;margin:0 0 12px;border:1px solid var(--border);border-radius:999px;overflow:hidden;background:var(--chip-bg)}
+.mode-btn{flex:1 1 0;width:auto;background:transparent;border:0;color:var(--text);font-weight:700;padding:10px 4px;min-height:44px;cursor:pointer;font-size:15px}
+.mode-btn.on{background:var(--primary);color:#fff}
+.mode-panel{margin:0 0 4px}
 .dest-radii{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 10px}
 .dest-radii label{flex:1;min-width:64px;text-align:center;padding:10px 4px;border:1px solid var(--border);border-radius:999px;background:var(--chip-bg);color:var(--text);font-weight:700;cursor:pointer;box-sizing:border-box}
 .dest-radii label.on{background:var(--primary);color:#fff;border-color:transparent}
@@ -8340,12 +8342,14 @@ def _restore_last_search(user_id, kind):
     return (centre, results, None, row["radius"], place)
 
 
-# ---------------------------------------------------------------- destination search (Hotels)
+# ---------------------------------------------------------------- destination search
 # Bobby's destination-search spec (2027-01-02, from the approved
-# rendition): a member can search hotels around ANY destination — a
-# city/state or an airport — with distances measured from that
-# destination, at 5 / 10 / 25 / 50 miles. No stay (date / nights)
-# inputs, and a manually picked destination is never overridden by GPS.
+# rendition): a member can search hotels, restaurants or attractions
+# around ANY destination — a city/state or an airport — with distances
+# measured from that destination, at 5 / 10 / 25 / 50 miles. No stay
+# (date / nights) inputs, and a manually picked destination is never
+# overridden by GPS. Since the combined search card shipped, these
+# radii are the pill row for every mode on all three pages.
 DEST_RADII = (5, 10, 25, 50)
 
 def _destination_suggestions(q, limit=8):
@@ -8490,87 +8494,177 @@ def _resolve_destination(text):
 @app.route("/destination-suggest")
 @login_required
 def destination_suggest():
-    """Autocomplete JSON for the Hotels destination search. Nothing is stored."""
+    """Autocomplete JSON for the combined card's Anywhere mode. Nothing is stored."""
     return jsonify({"suggestions": _destination_suggestions(request.args.get("q", ""))})
 
 
-def destination_search_section(user):
-    """Hotels-only destination search card + its POST handling.
+# ---------------------------------------------------------------- combined search card
+# Bobby's combined search card (2027-01-02, from the approved
+# rendition): ONE card on each of Hotels / Restaurants / Attractions
+# with a three-way mode switcher —
+#   Anywhere   : the destination search (city/state or airport, with
+#                distances measured from the picked destination and
+#                the pick never overridden by GPS),
+#   Near me    : the GPS search (coordinates used for that one search
+#                only, never stored as a location, no tracking),
+#   My check-in: the search around the member's checked-in airport.
+# One radius pill row (5 / 10 / 25 / 50 mi) applies to every mode, and
+# nothing beyond the chosen radius is ever displayed. No airport quick
+# chips, no stay (date / nights) inputs.
+# Cache semantics are unchanged from the separate cards: Near me and
+# My check-in results are saved to search_cache and re-shown on page
+# open while the member is still checked in at that search's area
+# (Bobby's rule, 2026-12-18: leaving an area clears its results);
+# Anywhere results render on the POST but are NOT written to
+# search_cache — that single row per member+kind is gated to the
+# check-in area by _restore_last_search, and saving a far-off
+# destination there would evict the member's current-area results. A
+# repeat Anywhere search at the exact same centre + radius still
+# reuses the read-only _gps_cache_lookup, like the other modes.
+_KIND_ENDPOINTS = {"hotel": "hotels", "restaurant": "restaurants", "attraction": "attractions"}
 
-    Results render on the POST like the GPS search, but are NOT written
-    to search_cache: that single row per member+kind is gated to the
-    member's check-in area by _restore_last_search, and saving a far-off
-    destination there would evict the member's current-area results and
-    change what page-open restore shows. A repeat destination search at
-    the exact same centre + radius still reuses the read-only
-    _gps_cache_lookup, like the other searches."""
+
+def combined_search_section(kind, user):
+    """The combined search card + its POST handling for one page kind.
+    Returns (card_html, data, searched), the shape the old
+    at_location_section returned."""
     data = None
+    searched = False
+    mode = "nearme"
+    radius = 25
+    gps_error = None
     dest_error = None
     dest_text = ""
     dest_display = ""
     dest_lat = ""
     dest_lon = ""
-    radius = 25
-    if request.method == "POST" and request.form.get("dest") == "1":
+    if request.method == "GET":
+        data = _restore_last_search(user["id"], kind)
+        if data is not None:
+            if data[3] in DEST_RADII:
+                radius = data[3]
+            if data[0] and data[0][2] != "your current location":
+                mode = "checkin"
+    if request.method == "POST":
+        mode = (request.form.get("search_mode") or "").strip().lower()
+        if mode not in ("anywhere", "nearme", "checkin"):
+            # Legacy markers from the pre-combination cards.
+            if request.form.get("dest") == "1":
+                mode = "anywhere"
+            elif request.form.get("gps") == "1":
+                mode = "nearme"
+            elif request.form.get("airport") == "1":
+                mode = "checkin"
+            else:
+                mode = "nearme"
         try:
-            radius = int(request.form.get("dest_radius", "25"))
+            radius = int(request.form.get("radius") or request.form.get("dest_radius") or "25")
         except (TypeError, ValueError):
             radius = 25
         if radius not in DEST_RADII:
             radius = 25
-        dest_text = (request.form.get("dest_q") or "").strip()
-        lat = lon = None
-        display = ""
-        city_hint = ""
-        try:
-            plat = float(request.form.get("dest_lat", ""))
-            plon = float(request.form.get("dest_lon", ""))
-            if -90 <= plat <= 90 and -180 <= plon <= 180:
-                lat, lon = plat, plon
-                display = (request.form.get("dest_display") or "").strip() or dest_text
-        except (TypeError, ValueError):
+        if mode == "anywhere":
+            searched = True
+            dest_text = (request.form.get("dest_q") or "").strip()
             lat = lon = None
-        if lat is None:
-            resolved = _resolve_destination(dest_text)
-            if resolved:
-                lat, lon, display, city_hint = resolved
-        if lat is None:
-            dest_error = ("Could not find that destination — pick a suggestion "
-                          "from the list, or check the spelling.")
-        else:
-            dest_display = display
-            dest_lat, dest_lon = f"{lat}", f"{lon}"
-            # Nearest airport to the destination gives the attach /
-            # Add-review buttons their place context, like the GPS path.
-            code, city, _name, _dist = nearest_airport_for(lat, lon)
-            place = {"airport_code": code or "", "city": city or ""}
-            if not city_hint:
-                city_hint = city or ""
-            cached = _gps_cache_lookup(user["id"], "hotel", lat, lon, radius)
-            if cached is not None:
-                data = ((lat, lon, display), cached, None, radius, place)
+            display = ""
+            city_hint = ""
+            try:
+                plat = float(request.form.get("dest_lat", ""))
+                plon = float(request.form.get("dest_lon", ""))
+                if -90 <= plat <= 90 and -180 <= plon <= 180:
+                    lat, lon = plat, plon
+                    display = (request.form.get("dest_display") or "").strip() or dest_text
+            except (TypeError, ValueError):
+                lat = lon = None
+            if lat is None:
+                resolved = _resolve_destination(dest_text)
+                if resolved:
+                    lat, lon, display, city_hint = resolved
+            if lat is None:
+                dest_error = ("Could not find that destination — pick a suggestion "
+                              "from the list, or check the spelling.")
             else:
-                centre, results, error = places_at_coords_display(
-                    lat, lon, radius, "hotel", display=display, city_hint=city_hint)
-                data = (centre, results, error, radius, place)
-    chips = ""
-    for chip_code in ("ORD", "DTW", "ATL", "DEN", "KMOB"):
-        if chip_code in AIRPORT_COORDS:
-            clat, clon, ccity, cname = AIRPORT_COORDS[chip_code]
-            chips += (f'<button type="button" class="dest-chip" data-lat="{clat}" data-lon="{clon}" '
-                      f'data-display="{esc(chip_code)} · {esc(ccity)}" '
-                      f'data-label="{esc(cname)} ({chip_code})">{chip_code}</button>')
-    radii = ""
-    for r in DEST_RADII:
-        on = " on" if r == radius else ""
-        chk = " checked" if r == radius else ""
-        radii += (f'<label class="dest-radius{on}"><input type="radio" name="dest_radius" '
-                  f'value="{r}"{chk}>{r} mi</label>')
-    err_html = f'<div class="error">{esc(dest_error)}</div>' if dest_error else ""
-    card = f"""<div class="card"><h2>Search hotels anywhere</h2>
-      <p class="muted">Planning ahead? Search hotels around any destination — distances are measured from the destination you pick, never from your current location, and your pick is never overridden by GPS.</p>
-      <form method="post" action="{url_for('hotels')}" id="dest_form">
-      <input type="hidden" name="dest" value="1">
+                dest_display = display
+                dest_lat, dest_lon = f"{lat}", f"{lon}"
+                # Nearest airport to the destination gives the attach /
+                # Add-review buttons their place context, like the GPS path.
+                code, city, _name, _dist = nearest_airport_for(lat, lon)
+                place = {"airport_code": code or "", "city": city or ""}
+                if not city_hint:
+                    city_hint = city or ""
+                cached = _gps_cache_lookup(user["id"], kind, lat, lon, radius)
+                if cached is not None:
+                    data = ((lat, lon, display), cached, None, radius, place)
+                else:
+                    centre, results, error = places_at_coords_display(
+                        lat, lon, radius, kind, display=display, city_hint=city_hint)
+                    data = (centre, results, error, radius, place)
+        elif mode == "nearme":
+            searched = True
+            try:
+                lat = float(request.form.get("lat", ""))
+                lon = float(request.form.get("lon", ""))
+                if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                    raise ValueError
+            except (TypeError, ValueError):
+                lat = lon = None
+                gps_error = "Could not read your location. Try again."
+            if lat is not None:
+                # Nearest airport gives the Add review / attach buttons an airport + city.
+                code, city, _name, _dist = nearest_airport_for(lat, lon)
+                place = {"airport_code": code or "", "city": city or ""}
+                cached = _gps_cache_lookup(user["id"], kind, lat, lon, radius)
+                if cached is not None:
+                    centre = (lat, lon, "your current location")
+                    data = (centre, cached, None, radius, place)
+                else:
+                    centre, results, error = places_at_coords_display(
+                        lat, lon, radius, kind, display="your current location", city_hint=city or "")
+                    if results is not None:
+                        save_search_cache(user["id"], kind, place, radius, centre, results)
+                    data = (centre, results, error, radius, place)
+        elif mode == "checkin":
+            searched = True
+            checkin = current_checkin(user["id"])
+            if checkin:
+                code = (checkin["airport_code"] or "").strip().upper()
+                place = {"airport_code": code, "city": checkin["city"] or ""}
+                display = f"{code} · {checkin['city']} airport"
+                if code in AIRPORT_COORDS:
+                    alat, alon, _acity, _aname = AIRPORT_COORDS[code]
+                    cached = _gps_cache_lookup(user["id"], kind, alat, alon, radius)
+                    if cached is not None:
+                        data = ((alat, alon, display), cached, None, radius, place)
+                    else:
+                        centre, results, error = places_at_coords_display(
+                            alat, alon, radius, kind, display=display, city_hint=checkin["city"] or "")
+                        if results is not None:
+                            save_search_cache(user["id"], kind, place, radius, centre, results)
+                        data = (centre, results, error, radius, place)
+                else:
+                    centre, results, error = places_at_checkin(checkin, radius, kind)
+                    if centre:
+                        centre = (centre[0], centre[1], display)
+                    data = (centre, results, error, radius, place)
+    you_data = bool(data and data[0] and data[0][2] == "your current location")
+    gps_btn_label = f"Search {kind}s near me"
+    if (searched and mode in ("nearme", "checkin")) or you_data:
+        gps_btn_label = "Search again"
+    checkin = current_checkin(user["id"])
+    checkin_code = (checkin["airport_code"] or "").strip().upper() if checkin else ""
+    if checkin and checkin_code:
+        checkin_inner = (f'<p><button type="button" id="airport_btn_{kind}">Search {kind}s near airport &middot; {esc(checkin_code)}</button> '
+                         f'<span class="muted" id="airport_msg_{kind}"></span></p>'
+                         f'<p class="muted">Searches around the airport you are checked in at &mdash; '
+                         f'{esc(checkin_code)}, {esc(checkin["city"] or "")}.</p>')
+        airport_js_msg = f"Searching near {checkin_code} — this can take a few seconds."
+    else:
+        checkin_inner = ('<p class="muted">You are not checked in anywhere right now. '
+                         'Check in on Home first, then search around your airport here.</p>')
+        airport_js_msg = ""
+    anywhere_inner = f"""
+      <p class="muted">Planning ahead? Search {kind}s around any destination — distances are measured from the destination you pick, never from your current location, and your pick is never overridden by GPS.</p>
       <input type="hidden" name="dest_lat" id="dest_lat" value="{esc(dest_lat)}">
       <input type="hidden" name="dest_lon" id="dest_lon" value="{esc(dest_lon)}">
       <input type="hidden" name="dest_display" id="dest_display" value="{esc(dest_display)}">
@@ -8578,22 +8672,79 @@ def destination_search_section(user):
       <input type="search" name="dest_q" id="dest_q" placeholder="City, state — or airport code (DFW, KMOB…)" autocomplete="off" value="{esc(dest_text)}" style="font-size:16px">
       <div class="dest-suggest" id="dest_suggest" style="display:none"></div>
       </div>
-      <div class="dest-chips">{chips}</div>
-      <div class="dest-radii" id="dest_radii">{radii}</div>
-      <p><button type="submit" id="dest_btn">Search hotels</button>
-      <span class="muted" id="dest_msg"></span></p>
-      </form>{err_html}</div>
+      <p><button type="submit" id="dest_btn">Search {kind}s</button>
+      <span class="muted" id="dest_msg"></span></p>"""
+    nearme_inner = f"""
+      <p class="muted">Searches around your current location — one tap, used for this search only, never stored.</p>
+      <p><button type="button" id="gps_btn_{kind}">{esc(gps_btn_label)}</button>
+      <span class="muted" id="gps_msg_{kind}"></span></p>
+      <input type="hidden" name="lat" id="gps_lat_{kind}">
+      <input type="hidden" name="lon" id="gps_lon_{kind}">"""
+    def _mode_btn(m, label):
+        on = " on" if mode == m else ""
+        return f'<button type="button" class="mode-btn{on}" data-mode="{m}">{label}</button>'
+    def _panel(m, inner):
+        hide = "" if mode == m else ' style="display:none"'
+        return f'<div class="mode-panel" data-panel="{m}"{hide}>{inner}</div>'
+    radii = ""
+    for r in DEST_RADII:
+        on = " on" if r == radius else ""
+        chk = " checked" if r == radius else ""
+        radii += (f'<label class="dest-radius{on}"><input type="radio" name="radius" '
+                  f'value="{r}"{chk}>{r} mi</label>')
+    err_html = f'<div class="error">{esc(dest_error)}</div>' if dest_error else ""
+    bar_state = "" if data else "disabled"
+    empty = "" if data else ('<div class="search-empty"><p><strong>Nothing loaded yet.</strong></p>'
+                             '<p class="muted">Pick Anywhere, Near me or My check-in above and tap Search.</p></div>')
+    manual_add = ""
+    if kind in ("hotel", "restaurant"):
+        manual_add = (f'<p><a href="{url_for("new_review")}?kind={kind}">Add {kind} review</a> '
+                      f'<span class="muted">— don\u2019t see yours? add it by name.</span></p>')
+    card = f"""<div class="card"><h2>Search {kind}s</h2>
+      <div class="mode-toggle">{_mode_btn("anywhere", "Anywhere")}{_mode_btn("nearme", "Near me")}{_mode_btn("checkin", "My check-in")}</div>
+      <form method="post" action="{url_for(_KIND_ENDPOINTS[kind])}" id="search_form_{kind}">
+      <input type="hidden" name="search_mode" id="search_mode_{kind}" value="{mode}">
+      {_panel("anywhere", anywhere_inner)}
+      {_panel("nearme", nearme_inner)}
+      {_panel("checkin", checkin_inner)}
+      <div class="dest-radii" id="search_radii_{kind}">{radii}</div>
+      </form>{err_html}
+      <div style="margin:12px 0 4px"><input type="search" id="result_search" placeholder="Filter by name" autocomplete="off" {bar_state} style="width:100%;font-size:16px;padding:10px"></div>
+      <p style="line-height:2.2;margin:2px 0"><button type="button" class="tag rs-mode" data-mode="contains" style="width:auto;cursor:pointer;min-height:40px">Name contains</button> <button type="button" class="tag rs-mode" data-mode="exact" style="width:auto;cursor:pointer;min-height:40px">Exact name</button></p>
+      <p class="muted" id="result_count" style="margin:4px 0"></p>
+      <p class="muted" id="result_none" style="display:none">No places match.</p>
+      {empty}{manual_add}</div>
       <script>
       (function(){{
+        var form = document.getElementById('search_form_{kind}');
+        var modeEl = document.getElementById('search_mode_{kind}');
+        if (!form || !modeEl) return;
+        var modeBtns = form.parentElement.querySelectorAll('.mode-btn');
+        var panels = form.querySelectorAll('.mode-panel');
+        function setMode(m){{
+          modeEl.value = m;
+          modeBtns.forEach(function(b){{ b.classList.toggle('on', b.getAttribute('data-mode') === m); }});
+          panels.forEach(function(p){{ p.style.display = p.getAttribute('data-panel') === m ? '' : 'none'; }});
+        }}
+        modeBtns.forEach(function(b){{
+          b.addEventListener('click', function(){{ setMode(b.getAttribute('data-mode')); }});
+        }});
+        var radii = form.querySelectorAll('.dest-radius');
+        radii.forEach(function(lab){{
+          lab.addEventListener('click', function(){{
+            radii.forEach(function(x){{ x.classList.remove('on'); }});
+            lab.classList.add('on');
+          }});
+        }});
+        // Anywhere: destination autocomplete (same suggest endpoint and
+        // pick behaviour as the standalone destination card had).
         var q = document.getElementById('dest_q');
         var list = document.getElementById('dest_suggest');
         var latEl = document.getElementById('dest_lat');
         var lonEl = document.getElementById('dest_lon');
         var dispEl = document.getElementById('dest_display');
-        var form = document.getElementById('dest_form');
         var msg = document.getElementById('dest_msg');
         var btn = document.getElementById('dest_btn');
-        if (!q || !form) return;
         var timer = null;
         function hide(){{ list.style.display = 'none'; list.innerHTML = ''; }}
         function pick(s){{
@@ -8628,153 +8779,55 @@ def destination_search_section(user):
         document.addEventListener('click', function(e){{
           if (e.target !== q && !list.contains(e.target)) hide();
         }});
-        document.querySelectorAll('.dest-chip').forEach(function(ch){{
-          ch.addEventListener('click', function(){{
-            q.value = ch.getAttribute('data-label');
-            latEl.value = ch.getAttribute('data-lat');
-            lonEl.value = ch.getAttribute('data-lon');
-            dispEl.value = ch.getAttribute('data-display');
-            if (form.requestSubmit) form.requestSubmit(); else form.submit();
-          }});
-        }});
-        var radii = document.querySelectorAll('.dest-radius');
-        radii.forEach(function(lab){{
-          lab.addEventListener('click', function(){{
-            radii.forEach(function(x){{ x.classList.remove('on'); }});
-            lab.classList.add('on');
-          }});
-        }});
         form.addEventListener('submit', function(){{
+          if (modeEl.value !== 'anywhere') return;
           if (btn.disabled) return;
           btn.disabled = true;
           btn.textContent = 'Searching…';
           msg.textContent = 'Searching near ' + (dispEl.value || q.value) + ' — this can take a few seconds.';
         }});
-      }})();
-      </script>"""
-    return card, data
-
-
-def at_location_section(kind, user, has_results=False):
-    """GPS + airport search card. One Search button per source.
-    has_results: another section (the Hotels destination search) already
-    put results on this page, so the name filter stays enabled and the
-    "Nothing loaded yet" box stays hidden even when this section's own
-    data is empty.
-    GPS coordinates are used for that one search only — never stored as a
-    location, no tracking. A repeat Search at the same spot reuses the
-    cached results, and the last search is re-shown on page open while
-    the user is still checked in at that search's area (Bobby's rule,
-    2026-12-18: leaving an area clears its results)."""
-    radius = SEARCH_RADIUS[kind]
-    data = None
-    gps_error = None
-    searched = False
-    if request.method == "GET":
-        data = _restore_last_search(user["id"], kind)
-    if request.method == "POST" and request.form.get("gps") == "1":
-        searched = True
-        try:
-            lat = float(request.form.get("lat", ""))
-            lon = float(request.form.get("lon", ""))
-            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-                raise ValueError
-        except (TypeError, ValueError):
-            lat = lon = None
-            gps_error = "Could not read your location. Try again."
-        if lat is not None:
-            # Nearest airport gives the Add review / attach buttons an airport + city.
-            code, city, _name, _dist = nearest_airport_for(lat, lon)
-            place = {"airport_code": code or "", "city": city or ""}
-            cached = _gps_cache_lookup(user["id"], kind, lat, lon, radius)
-            if cached is not None:
-                centre = (lat, lon, "your current location")
-                data = (centre, cached, None, radius, place)
-            else:
-                centre, results, error = places_at_coords_display(
-                    lat, lon, radius, kind, display="your current location", city_hint=city or "")
-                if results is not None:
-                    save_search_cache(user["id"], kind, place, radius, centre, results)
-                data = (centre, results, error, radius, place)
-    elif request.method == "POST" and request.form.get("airport") == "1":
-        searched = True
-        checkin = current_checkin(user["id"])
-        if checkin:
-            code = (checkin["airport_code"] or "").strip().upper()
-            place = {"airport_code": code, "city": checkin["city"] or ""}
-            display = f"{code} · {checkin['city']} airport"
-            if code in AIRPORT_COORDS:
-                alat, alon, _acity, _aname = AIRPORT_COORDS[code]
-                cached = _gps_cache_lookup(user["id"], kind, alat, alon, radius)
-                if cached is not None:
-                    data = ((alat, alon, display), cached, None, radius, place)
-                else:
-                    centre, results, error = places_at_coords_display(
-                        alat, alon, radius, kind, display=display, city_hint=checkin["city"] or "")
-                    if results is not None:
-                        save_search_cache(user["id"], kind, place, radius, centre, results)
-                    data = (centre, results, error, radius, place)
-            else:
-                centre, results, error = places_at_checkin(checkin, radius, kind)
-                if centre:
-                    centre = (centre[0], centre[1], display)
-                data = (centre, results, error, radius, place)
-    btn_label = "Search again" if (searched or data) else f"Search {kind}s near me"
-    bar_state = "" if (data or has_results) else "disabled"
-    empty = "" if (data or has_results) else ('<div class="search-empty"><p><strong>Nothing loaded yet.</strong></p>'
-                             '<p class="muted">Tap Search to find places near your current location.</p></div>')
-    airport_block = ""
-    _ci = current_checkin(user["id"])
-    if _ci:
-        _code = (_ci["airport_code"] or "").strip().upper()
-        if _code:
-            airport_block = (f'<form method="post" style="margin:0" onsubmit="event.preventDefault();var f=this;var b=f.querySelector(\'button\');if(b.disabled)return false;b.disabled=true;b.textContent=\'Searching…\';var m=document.getElementById(\'airport_msg_{kind}\');if(m)m.textContent=\'Searching near {_code} — this can take a few seconds.\';setTimeout(function(){{f.submit();}},80);return false;">'
-                             f'<input type="hidden" name="airport" value="1">'
-                             f'<p><button type="submit">Search {kind}s near airport &middot; {esc(_code)}</button> '
-                             f'<span class="muted">Searches around the airport you are checked in at &mdash; '
-                             f'{esc(_code)}, {esc(_ci["city"] or "")}.</span></p></form>'
-                             f'<p class="muted" id="airport_msg_{kind}" style="margin:2px 0"></p>')
-    manual_add = ""
-    if kind in ("hotel", "restaurant"):
-        manual_add = (f'<p><a href="{url_for("new_review")}?kind={kind}">Add {kind} review</a> '
-                      f'<span class="muted">— don\u2019t see yours? add it by name.</span></p>')
-    card = f"""<div class="card"><h2>Search {kind}s near me</h2>
-      <p class="muted">Searches around your current location — one tap, used for this search only, never stored.</p>
-      <p><button type="button" id="gps_btn_{kind}">{esc(btn_label)}</button>
-      <span class="muted" id="gps_msg_{kind}"></span></p>
-      <form id="gps_form_{kind}" method="post" style="display:none">
-      <input type="hidden" name="gps" value="1">
-      <input type="hidden" name="lat" id="gps_lat_{kind}">
-      <input type="hidden" name="lon" id="gps_lon_{kind}"></form>
-      {airport_block}
-      <div style="margin:12px 0 4px"><input type="search" id="result_search" placeholder="Filter by name" autocomplete="off" {bar_state} style="width:100%;font-size:16px;padding:10px"></div>
-      <p style="line-height:2.2;margin:2px 0"><button type="button" class="tag rs-mode" data-mode="contains" style="width:auto;cursor:pointer;min-height:40px">Name contains</button> <button type="button" class="tag rs-mode" data-mode="exact" style="width:auto;cursor:pointer;min-height:40px">Exact name</button></p>
-      <p class="muted" id="result_count" style="margin:4px 0"></p>
-      <p class="muted" id="result_none" style="display:none">No places match.</p>
-      {empty}{manual_add}</div>
-      <script>
-      (function(){{
-        var btn = document.getElementById('gps_btn_{kind}');
-        var msg = document.getElementById('gps_msg_{kind}');
-        btn.addEventListener('click', function(){{
-          if (!navigator.geolocation) {{ msg.textContent = 'Location is not available on this device.'; return; }}
-          if (btn.disabled) return;
-          btn.disabled = true;
-          btn.textContent = 'Searching…';
-          msg.textContent = 'Getting your location…';
-          // Paint the feedback first (same 80ms beat as the airport form):
-          // iOS WebView will not repaint mid-task before the GPS wait.
+        // My check-in: paint the feedback first (same 80ms beat the old
+        // airport form used — iOS WebView will not repaint mid-task),
+        // then submit the combined form in check-in mode.
+        var abtn = document.getElementById('airport_btn_{kind}');
+        if (abtn) {{
+          abtn.addEventListener('click', function(){{
+            if (abtn.disabled) return;
+            abtn.disabled = true;
+            abtn.textContent = 'Searching…';
+            var m = document.getElementById('airport_msg_{kind}');
+            if (m) m.textContent = '{airport_js_msg}';
+            setMode('checkin');
+            setTimeout(function(){{ if (form.requestSubmit) form.requestSubmit(); else form.submit(); }}, 80);
+          }});
+        }}
+        // Near me: GPS with the shipped two-step fix — a quick recent
+        // fix first, then a fresh high-accuracy retry; a permission
+        // denial (code 1) never retries, and the message names the
+        // failure (off / timed out / no fix).
+        var gbtn = document.getElementById('gps_btn_{kind}');
+        var gmsg = document.getElementById('gps_msg_{kind}');
+        gbtn.addEventListener('click', function(){{
+          if (!navigator.geolocation) {{ gmsg.textContent = 'Location is not available on this device.'; return; }}
+          if (gbtn.disabled) return;
+          gbtn.disabled = true;
+          gbtn.textContent = 'Searching…';
+          gmsg.textContent = 'Getting your location…';
+          setMode('nearme');
+          // Paint the feedback first (same 80ms beat as the check-in
+          // button): iOS WebView will not repaint mid-task before the
+          // GPS wait.
           setTimeout(function(){{
           var onPos = function(pos){{
-            msg.textContent = 'Searching near you — this can take a few seconds.';
+            gmsg.textContent = 'Searching near you — this can take a few seconds.';
             document.getElementById('gps_lat_{kind}').value = pos.coords.latitude;
             document.getElementById('gps_lon_{kind}').value = pos.coords.longitude;
-            setTimeout(function(){{ document.getElementById('gps_form_{kind}').submit(); }}, 80);
+            setTimeout(function(){{ form.submit(); }}, 80);
           }};
           var onErr = function(err){{
-            btn.disabled = false;
-            btn.textContent = '{esc(btn_label)}';
-            msg.textContent = (err && err.code === 1) ? 'Location is off for BtwnFlghts — allow location access for the app (or this site in your browser) and try again.'
+            gbtn.disabled = false;
+            gbtn.textContent = '{esc(gps_btn_label)}';
+            gmsg.textContent = (err && err.code === 1) ? 'Location is off for BtwnFlghts — allow location access for the app (or this site in your browser) and try again.'
               : (err && err.code === 3) ? 'Location took too long — tap again to retry.'
               : 'Your phone could not get a location fix — give it a moment and try again.';
           }};
@@ -8782,7 +8835,7 @@ def at_location_section(kind, user, has_results=False):
           var onFail = function(err){{
             if ((err && err.code === 1) || triedFresh) {{ onErr(err); return; }}
             triedFresh = true;
-            msg.textContent = 'Still getting your location…';
+            gmsg.textContent = 'Still getting your location…';
             navigator.geolocation.getCurrentPosition(onPos, onErr, {{enableHighAccuracy: true, timeout: 20000, maximumAge: 0}});
           }};
           navigator.geolocation.getCurrentPosition(onPos, onFail, {{enableHighAccuracy: false, timeout: 8000, maximumAge: 300000}});
@@ -9170,7 +9223,7 @@ def external_results_html(kind, data, user, with_map=True):
 @login_required
 def attractions():
     user = current_user()
-    card, data, _ = at_location_section("attraction", user)
+    card, data, _ = combined_search_section("attraction", user)
     ext = external_results_html("attraction", data, user) if data else ""
     body = card + ext
     return page("Attractions", user, body)
@@ -9241,12 +9294,9 @@ def hotels():
     sort = request.args.get("sort", "new")
     tag = request.args.get("tag", "")
     mode = request.args.get("mode", "contains")
-    dest_card, dest_data = destination_search_section(user)
-    card, data, _ = at_location_section("hotel", user, has_results=dest_data is not None)
-    if dest_data is not None:
-        data = dest_data
+    card, data, _ = combined_search_section("hotel", user)
     ext = external_results_html("hotel", data, user) if data else ""
-    body = dest_card + card + ext + saved_reviews_section("hotel", user, q, scope, sort, tag, mode=mode)
+    body = card + ext + saved_reviews_section("hotel", user, q, scope, sort, tag, mode=mode)
     return page("Hotels", user, body)
 
 @app.route("/restaurants", methods=["GET", "POST"])
@@ -9258,7 +9308,7 @@ def restaurants():
     sort = request.args.get("sort", "new")
     tag = request.args.get("tag", "")
     mode = request.args.get("mode", "contains")
-    card, data, _ = at_location_section("restaurant", user)
+    card, data, _ = combined_search_section("restaurant", user)
     ext = external_results_html("restaurant", data, user) if data else ""
     body = card + ext + saved_reviews_section("restaurant", user, q, scope, sort, tag, mode=mode)
     return page("Restaurants", user, body)
