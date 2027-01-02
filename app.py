@@ -462,6 +462,15 @@ SQLITE_SCHEMA = """
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
         UNIQUE(user_id, discussion_id)
     );
+    CREATE TABLE IF NOT EXISTS place_favorites (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        kind TEXT NOT NULL,
+        place_name TEXT NOT NULL,
+        norm_name TEXT NOT NULL,
+        lat REAL, lon REAL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
     CREATE TABLE IF NOT EXISTS lounge_follows (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER NOT NULL REFERENCES users(id),
@@ -746,6 +755,15 @@ POSTGRES_SCHEMA = """
         discussion_id INTEGER NOT NULL REFERENCES lounge_discussions(id),
         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
         UNIQUE(user_id, discussion_id)
+    );
+    CREATE TABLE IF NOT EXISTS place_favorites (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        kind TEXT NOT NULL,
+        place_name TEXT NOT NULL,
+        norm_name TEXT NOT NULL,
+        lat REAL, lon REAL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE TABLE IF NOT EXISTS lounge_follows (
         id SERIAL PRIMARY KEY,
@@ -1638,7 +1656,7 @@ def _fill_missing(winner, others):
     for other in others:
         if other is winner:
             continue
-        for k in ("image", "logo", "phone", "website", "hours", "cuisine", "address", "yelp_url"):
+        for k in ("image", "logo", "phone", "website", "hours", "cuisine", "address", "yelp_url", "price"):
             if not (winner.get(k) or "") and (other.get(k) or ""):
                 winner[k] = other[k]
         if winner.get("rating") is None and other.get("rating") is not None:
@@ -1743,6 +1761,9 @@ def _yelp_parse(data, lat, lon, radius_miles, kind):
             "distance": round(dist, 1),
             "rating": b.get("rating"), "review_count": b.get("review_count"),
             "image": b.get("image_url") or "",
+            # Yelp's price tier ("$", "$$", ...). Only Yelp carries a
+            # price; the other sources leave the key absent.
+            "price": b.get("price") or "",
         })
     out.sort(key=lambda x: x["distance"])
     return out
@@ -2297,6 +2318,41 @@ label{font-weight:600}.muted{color:var(--text-2)}.stars{color:var(--gold);letter
 .xc-icon{flex:0 0 48px;width:48px;height:48px;display:flex;align-items:center;justify-content:center;border-radius:12px;background:var(--accent-soft);border:1px solid var(--border);color:var(--link);box-sizing:border-box}
 .xc-icon svg{width:22px;height:22px;fill:currentColor}
 .xc-addrev{display:block;text-align:center;padding:9px;border:1px solid var(--border);border-radius:10px;color:var(--link);font-weight:600;font-size:14px;text-decoration:none}
+/* Business Discovery rows (approved rendition): Yelp-style listing row —
+   square thumbnail left, then name / gold stars / crew / meta / quote and
+   labeled action buttons. Scoped to .xrow; the wide-banner .xcard hero is
+   gone from search results. */
+.xrow{padding:14px 16px 16px}
+.xr-top{display:flex;gap:12px}
+.xr-side{flex:0 0 96px;width:96px}
+.xr-photo{width:96px;height:96px;object-fit:cover;border-radius:12px;border:1px solid var(--border);display:block}
+.xr-photo-ph{width:96px;height:96px;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,var(--header) 0%,var(--primary) 130%);color:rgba(255,255,255,.92);font-weight:800;font-size:34px;border-radius:12px}
+.xr-logo{width:96px;height:96px;object-fit:contain;background:#fff;border-radius:12px;border:1px solid var(--border);display:block;padding:6px;box-sizing:border-box}
+.xc-dist.xr-dist-inline{position:static;margin-top:8px;box-shadow:none;border:1px solid var(--border);align-items:flex-start}
+.xr-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:7px}
+.xr-namerow{display:flex;align-items:flex-start;gap:8px}
+.xr-namerow .xc-name{flex:1;min-width:0}
+.fav-btn{flex:0 0 auto;width:40px;height:40px;min-height:40px;display:flex;align-items:center;justify-content:center;background:transparent;border:1px solid var(--border);border-radius:10px;cursor:pointer;color:var(--text-2);padding:0}
+.fav-btn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
+.fav-btn.on{color:var(--gold);border-color:var(--gold)}
+.fav-btn.on svg{fill:var(--gold);stroke:var(--gold)}
+.xr-rate{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px;color:var(--text)}
+.xr-rate-num{font-weight:800}
+.xr-stars{position:relative;display:inline-block;font-size:16px;line-height:1;letter-spacing:2px;color:#8CA3B8}
+.xr-stars-fill{position:absolute;left:0;top:0;color:#F5B942;overflow:hidden;white-space:nowrap}
+.xr-cats{margin:-2px}
+.xr-cats .tag{margin:2px}
+.xr-price{font-weight:800;color:var(--text)}
+.xr-more-btn{background:none;border:0;color:var(--link);font-weight:700;cursor:pointer;padding:0 0 0 6px;font-size:14px;width:auto;min-height:0}
+.xr-details{border-top:1px dashed var(--border);padding-top:9px;color:var(--text-2);font-size:14px;line-height:1.5}
+.xr-details a{color:var(--link)}
+.xr-btnrow{display:flex;gap:9px;flex-wrap:wrap}
+.xr-btn{display:inline-flex;align-items:center;justify-content:center;width:auto;min-height:44px;padding:9px 16px;border:1px solid var(--border);border-radius:10px;color:var(--link);font-weight:700;font-size:14px;text-decoration:none;background:var(--accent-soft);cursor:pointer;box-sizing:border-box}
+.rs-tools{margin:12px 0 2px;display:flex;flex-direction:column;gap:7px}
+.rs-row{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.rs-lab{font-size:12px;font-weight:800;letter-spacing:.06em;color:var(--text-2);text-transform:uppercase;margin-right:3px}
+.rs-tools .tag{width:auto;cursor:pointer;min-height:38px;padding:6px 13px;font-size:13.5px}
+.rs-tools .tag.on{background:#0072C6;color:#fff;border-color:#0072C6}
 .num-pin-wrap{background:none;border:none}
 .num-pin{display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:var(--primary);color:#fff;font-weight:800;font-size:14px;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.45)}
 .search-empty{border:1px dashed var(--border);border-radius:12px;padding:18px 14px;text-align:center;margin:12px 0 4px}
@@ -2588,6 +2644,11 @@ html.light .xc-quote{color:#526579;border-left-color:rgba(0,114,198,.4)}
 html.light .xc-quote-by{color:#526579}
 html.light .xc-icon{background:#EEF3F8;border-color:#D6E0EA;color:#0072C6}
 html.light .xc-addrev{border-color:#D6E0EA;color:#0072C6}
+html.light .xrow{background:#fff;border-color:#D6E0EA}
+html.light .xr-photo-ph{background:#EAF2FA;color:#0072C6}
+html.light .xr-btn{background:#EEF3F8;border-color:#D6E0EA;color:#0072C6}
+html.light .xr-details{border-top-color:#D6E0EA;color:#526579}
+html.light .rs-lab{color:#526579}
 html.light .mini{background:#fff;border-color:#D6E0EA}
 html.light .mini-search{border-color:#D6E0EA}
 html.light .person-row{border-top-color:#D6E0EA}
@@ -3784,6 +3845,124 @@ RESULT_SEARCH_JS = """
       saved[s].style.display = hitName(norm(saved[s].getAttribute("data-name")), q, words) ? "" : "none";
     }
   }
+  // Sort + filter chips above the results (Business Discovery tools).
+  // State is shared by both run() paths below; bindTools(run) wires the
+  // chips once the branch's run() exists. Every chip acts on fields the
+  // rows actually carry — no chip exists for data no source provides.
+  var sortKey = "near", priceSel = "", crewOnly = false, savedOnly = false;
+  function metaOf(m){
+    m = m || {};
+    return {d: (m.d === null || m.d === undefined || m.d === "") ? 9999 : (parseFloat(m.d) || 9999),
+            r: (m.r === null || m.r === undefined || m.r === "") ? -1 : (parseFloat(m.r) || 0),
+            c: parseInt(m.c || 0, 10) || 0,
+            p: m.p || "", w: m.w ? 1 : 0, s: m.s ? 1 : 0};
+  }
+  function metaOfCard(card){
+    return metaOf({d: card.getAttribute("data-dist"), r: card.getAttribute("data-rating"),
+                   c: card.getAttribute("data-reviews"), p: card.getAttribute("data-price"),
+                   w: card.getAttribute("data-crew") === "1", s: card.getAttribute("data-saved") === "1"});
+  }
+  function passChips(m){
+    if(priceSel && m.p !== priceSel) return false;
+    if(crewOnly && !m.w) return false;
+    if(savedOnly && !m.s) return false;
+    return true;
+  }
+  function chipsOn(){ return !!(priceSel || crewOnly || savedOnly); }
+  function cmpMeta(a, b){
+    if(sortKey === "rated" && b.r !== a.r) return b.r - a.r;
+    if(sortKey === "reviewed" && b.c !== a.c) return b.c - a.c;
+    return a.d - b.d;
+  }
+  function paintChips(sel, val, attr){
+    var btns = document.querySelectorAll(sel);
+    for(var i = 0; i < btns.length; i++){
+      btns[i].classList.toggle("on", btns[i].getAttribute(attr) === val);
+    }
+  }
+  function bindTools(run){
+    var sorts = document.querySelectorAll(".rs-sort");
+    for(var i = 0; i < sorts.length; i++){
+      sorts[i].addEventListener("click", function(){
+        sortKey = this.getAttribute("data-sort");
+        paintChips(".rs-sort", sortKey, "data-sort");
+        run();
+      });
+    }
+    var prices = document.querySelectorAll(".rs-price");
+    for(var j = 0; j < prices.length; j++){
+      prices[j].addEventListener("click", function(){
+        priceSel = this.getAttribute("data-price") || "";
+        paintChips(".rs-price", priceSel, "data-price");
+        run();
+      });
+    }
+    var chips = document.querySelectorAll(".rs-chip");
+    for(var k = 0; k < chips.length; k++){
+      chips[k].addEventListener("click", function(){
+        var f = this.getAttribute("data-filter");
+        if(f === "crew") crewOnly = !crewOnly;
+        if(f === "saved") savedOnly = !savedOnly;
+        this.classList.toggle("on", f === "crew" ? crewOnly : savedOnly);
+        run();
+      });
+    }
+  }
+  // Controls inside the result rows (bookmark, Read More, View Details),
+  // delegated so chunk-appended rows work too. A bookmark tap does only
+  // its own action — it never follows the row's links.
+  function setFavVisual(btn, on){
+    btn.classList.toggle("on", !!on);
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    var card = btn.closest(".result-card");
+    if(card) card.setAttribute("data-saved", on ? "1" : "0");
+  }
+  document.addEventListener("click", function(e){
+    var t = e.target;
+    if(!t || !t.closest) return;
+    var more = t.closest(".xr-more-btn");
+    if(more){
+      var quote = more.closest(".xc-quote");
+      if(quote){
+        var full = quote.querySelector(".xr-q-full");
+        var prev = quote.querySelector(".xr-q-prev");
+        var open = full && full.style.display !== "none";
+        if(full) full.style.display = open ? "none" : "";
+        if(prev) prev.style.display = open ? "" : "none";
+        more.textContent = open ? "Read More" : "Read Less";
+      }
+      return;
+    }
+    var det = t.closest(".xr-details-btn");
+    if(det){
+      var row = det.closest(".result-card");
+      var panel = row ? row.querySelector(".xr-details") : null;
+      if(panel){
+        var dopen = panel.style.display !== "none";
+        panel.style.display = dopen ? "none" : "";
+        det.textContent = dopen ? "View Details" : "Hide Details";
+      }
+      return;
+    }
+    var fav = t.closest(".fav-btn");
+    if(fav){
+      e.preventDefault();
+      var fd = new FormData();
+      fd.append("kind", fav.getAttribute("data-kind") || "");
+      fd.append("name", fav.getAttribute("data-name") || "");
+      fd.append("lat", fav.getAttribute("data-lat") || "");
+      fd.append("lon", fav.getAttribute("data-lon") || "");
+      fetch("/places/favorite", {method: "POST", body: fd, credentials: "same-origin"})
+        .then(function(resp){ return resp.json(); })
+        .then(function(out){
+          if(!out || typeof out.saved !== "boolean") return;
+          setFavVisual(fav, out.saved);
+          if(window.__rsFavSync) window.__rsFavSync(fav, out.saved);
+          if(savedOnly && window.__rsRun) window.__rsRun();
+        })
+        .catch(function(){});
+    }
+  });
   function wire(run){
     for(var b = 0; b < modeBtns.length; b++){
       modeBtns[b].addEventListener("click", function(){
@@ -3815,15 +3994,24 @@ RESULT_SEARCH_JS = """
       }
       var shown = 0;
       for(var i = 0; i < cards.length; i++){
-        var h = hitName(norm(cards[i].getAttribute("data-name")), q, words);
+        var h = hitName(norm(cards[i].getAttribute("data-name")), q, words) && passChips(metaOfCard(cards[i]));
         cards[i].style.display = h ? "" : "none";
         if(h) shown++;
       }
+      // Reorder the full set by the chosen sort (hidden cards keep
+      // their relative places; the visible sequence follows the sort).
+      var arr = Array.prototype.slice.call(cards);
+      arr.sort(function(a, b){ return cmpMeta(metaOfCard(a), metaOfCard(b)); });
+      for(var j = 0; j < arr.length; j++){
+        if(arr[j].parentNode) arr[j].parentNode.appendChild(arr[j]);
+      }
       var isFbo = list && list.querySelector(".fbo-list");
-      if(count) count.textContent = q ? ("Showing " + shown + " of " + cards.length + " places") : (isFbo ? "" : (cards.length + " places"));
+      if(count) count.textContent = (q || chipsOn()) ? ("Showing " + shown + " of " + cards.length + " places") : (isFbo ? "" : (cards.length + " places"));
       if(none) none.style.display = shown === 0 ? "" : "none";
     }
     wire(run);
+    bindTools(run);
+    window.__rsRun = run;
     run();
     return;
   }
@@ -3834,6 +4022,8 @@ RESULT_SEARCH_JS = """
   var allNames = [];
   for(var n = 0; n < data.names.length; n++) allNames.push(norm(data.names[n]));
   var allCards = data.cards;
+  var allMeta = [];
+  for(var mi = 0; mi < allCards.length; mi++) allMeta.push(metaOf(data.meta ? data.meta[mi] : null));
   var view = [];
   for(var v = 0; v < allCards.length; v++) view.push(v);
   var rendered = list ? list.querySelectorAll(".result-card").length : 0;
@@ -3848,7 +4038,31 @@ RESULT_SEARCH_JS = """
     t.innerHTML = html;
     list.appendChild(t.content);
     rendered = end;
+    syncFavs();
   }
+  // Card HTML strings carry the saved state from server render time; a
+  // bookmark toggled since then lives in allMeta — re-apply it whenever
+  // chunks (re)enter the DOM so the button never shows a stale state.
+  function syncFavs(){
+    if(!list) return;
+    var cs = list.querySelectorAll(".result-card");
+    for(var i = 0; i < cs.length; i++){
+      var idx = parseInt(cs[i].getAttribute("data-idx"), 10);
+      if(isNaN(idx) || !allMeta[idx]) continue;
+      cs[i].setAttribute("data-saved", allMeta[idx].s ? "1" : "0");
+      var b = cs[i].querySelector(".fav-btn");
+      if(b){
+        b.classList.toggle("on", !!allMeta[idx].s);
+        b.setAttribute("aria-pressed", allMeta[idx].s ? "true" : "false");
+      }
+    }
+  }
+  window.__rsFavSync = function(btn, on){
+    var card = btn.closest(".result-card");
+    if(!card) return;
+    var idx = parseInt(card.getAttribute("data-idx"), 10);
+    if(!isNaN(idx) && allMeta[idx]) allMeta[idx].s = on ? 1 : 0;
+  };
   function pump(){
     // Append chunks while the sentinel is near the viewport (also covers
     // tall screens where the first chunk does not fill the page).
@@ -3879,16 +4093,19 @@ RESULT_SEARCH_JS = """
     runSaved(q, words);
     view = [];
     for(var i = 0; i < allNames.length; i++){
-      if(hitName(allNames[i], q, words)) view.push(i);
+      if(hitName(allNames[i], q, words) && passChips(allMeta[i])) view.push(i);
     }
+    view.sort(function(a, b){ return cmpMeta(allMeta[a], allMeta[b]); });
     if(list) list.innerHTML = "";
     rendered = 0;
     appendChunk();
-    if(count) count.textContent = q ? ("Showing " + view.length + " of " + allCards.length + " places") : (allCards.length + " places");
+    if(count) count.textContent = (q || chipsOn()) ? ("Showing " + view.length + " of " + allCards.length + " places") : (allCards.length + " places");
     if(none) none.style.display = view.length === 0 ? "" : "none";
     pump();
   }
   wire(run);
+  bindTools(run);
+  window.__rsRun = run;
   if(count) count.textContent = allCards.length + " places";
   pump();
 })();
@@ -5891,6 +6108,7 @@ def profile():
         db.execute("DELETE FROM lounge_likes WHERE target_type='discussion' AND target_id IN (SELECT id FROM lounge_discussions WHERE user_id=?)", (uid,))
         db.execute("DELETE FROM lounge_likes WHERE user_id=?", (uid,))
         db.execute("DELETE FROM lounge_bookmarks WHERE user_id=?", (uid,))
+        db.execute("DELETE FROM place_favorites WHERE user_id=?", (uid,))
         db.execute("DELETE FROM lounge_bookmarks WHERE discussion_id IN (SELECT id FROM lounge_discussions WHERE user_id=?)", (uid,))
         db.execute("DELETE FROM lounge_discussion_follows WHERE user_id=?", (uid,))
         db.execute("DELETE FROM lounge_discussion_follows WHERE discussion_id IN (SELECT id FROM lounge_discussions WHERE user_id=?)", (uid,))
@@ -6542,6 +6760,7 @@ def admin_remove_user(user_id):
     db.execute("DELETE FROM lounge_likes WHERE target_type='discussion' AND target_id IN (SELECT id FROM lounge_discussions WHERE user_id=?)", (uid,))
     db.execute("DELETE FROM lounge_likes WHERE user_id=?", (uid,))
     db.execute("DELETE FROM lounge_bookmarks WHERE user_id=?", (uid,))
+    db.execute("DELETE FROM place_favorites WHERE user_id=?", (uid,))
     db.execute("DELETE FROM lounge_bookmarks WHERE discussion_id IN (SELECT id FROM lounge_discussions WHERE user_id=?)", (uid,))
     db.execute("DELETE FROM lounge_discussion_follows WHERE user_id=?", (uid,))
     db.execute("DELETE FROM lounge_discussion_follows WHERE discussion_id IN (SELECT id FROM lounge_discussions WHERE user_id=?)", (uid,))
@@ -8928,11 +9147,13 @@ def _crew_for_places(kind, names, user):
 
 
 def _fbo_results_html(kind, data, user, with_map=True):
-    """FBO list in the rendition's compact row design: name (device-map
-    link, logo where listed), a meta line (brand / address), up to 3 pilot
-    tags, an Add review link, and a tap-to-call phone link on the right.
-    No count and no distances anywhere in the list (Bobby, 2026-12-05:
-    "just list the fbos")."""
+    """FBO list in the Business Discovery row design (approved
+    2027-01-02): square logo/photo thumbnail, name (device-map link),
+    crew score/tags/quote, meta line (brand / address), View Details +
+    Directions buttons, a bookmark toggle and an Add review link. Still
+    no count header (Bobby, 2026-12-05: "just list the fbos"); a
+    distance badge appears only on rows whose source carries real
+    coordinates (the OSM fallback) — AirNav rows carry none."""
     centre, results, error, radius, place = data
     kind_label = _kind_label(kind)
     if error and not results:
@@ -8962,50 +9183,99 @@ def _fbo_results_html(kind, data, user, with_map=True):
                    'style="width:auto;cursor:pointer;min-height:40px">Exact name</button></p>'
                    '<p class="muted" id="result_count" style="margin:4px 0"></p>'
                    '<p class="muted" id="result_none" style="display:none">No places match.</p>')
-    code = ((place["airport_code"] or "").strip().upper() if place else "")
     crew = _crew_for_places("fbo", [r["name"] for r in results], user)
+    fav_flags = _place_fav_flags(user["id"], "fbo", results)
+    # Distance sub-label mirrors the search tabs, for the rows whose
+    # source carries real coordinates (OSM fallback). AirNav rows carry
+    # no coordinates and no real distance, so they get no badge.
+    if centre:
+        _disp = centre[2]
+        dist_sub = "FROM YOU" if _disp == "your current location" else "FROM " + _disp.split("·")[0].strip().upper()
+    else:
+        dist_sub = "FROM YOU"
     rows = ""
-    for r in results:
+    for i, r in enumerate(results):
         # Tapping a result name opens the place in the device's own map app
         # (Apple Maps on Apple devices, Google Maps elsewhere) — at the exact
         # coordinates when known, by name + city search when not.
-        if r.get("lat") is not None and r.get("lon") is not None:
+        has_coords = r.get("lat") is not None and r.get("lon") is not None
+        if has_coords:
             name_url = _directions_url(r["lat"], r["lon"], r["name"])
         else:
             name_url = _map_search_url(f"{r['name']}, {place['city']}")
         name_html = (f'<a href="{esc(name_url)}" target="_blank" rel="noopener">'
                      f'{esc(r["name"])}</a>')
-        logo_html = (f'<img class="fbo-logo" src="{esc(r["logo"])}" alt="" loading="lazy">'
-                     if r.get("logo") else "")
+        if r.get("logo"):
+            thumb_html = (f'<img class="xr-logo" src="{esc(r["logo"])}" alt="" loading="lazy">')
+        elif r.get("image"):
+            thumb_html = (f'<img class="xr-photo" src="{esc(_yelp_ms(r["image"]))}" alt="" loading="lazy">')
+        else:
+            initial = (r["name"] or "?").strip()[:1].upper() or "?"
+            thumb_html = f'<div class="xr-photo-ph">{esc(initial)}</div>'
+        badge_html = _dist_badge_html(r["distance"], dist_sub) if has_coords else ""
+        side_html = f'<div class="xr-side">{thumb_html}{badge_html}</div>'
         meta_parts = []
         if r.get("brand") and r["brand"] != r["name"]:
             meta_parts.append(esc(r["brand"]))
         if r.get("address"):
-            if r.get("lat") is not None and r.get("lon") is not None:
+            if has_coords:
                 durl = _directions_url(r["lat"], r["lon"], r["name"])
                 meta_parts.append(f'<a href="{esc(durl)}" target="_blank" '
                                   f'rel="noopener">{esc(r["address"])}</a>')
             else:
                 meta_parts.append(esc(r["address"]))
-        meta_html = (f'<div class="fbo-meta">{" · ".join(meta_parts)}</div>'
+        meta_html = (f'<div class="xc-meta">{" · ".join(meta_parts)}</div>'
                      if meta_parts else "")
-        tags_html = ""
         c = crew.get(_normalize_place_name(r["name"]))
-        if c and c["tags"]:
-            pills = "".join(f'<span class="tag">{esc(t)}</span>' for t in c["tags"])
-            tags_html = f'<div class="fbo-tags">{pills}</div>'
+        has_crew = bool(c and c["n"])
+        crew_html = ""
+        tags_html = ""
+        if has_crew:
+            crew_html = (f'<div class="xc-crew"><span class="xc-crew-badge">{c["avg"]:.1f}</span>'
+                         f'Crew score <span class="xc-crew-n">· {c["n"]} pilot review{"s" if c["n"] != 1 else ""}</span></div>')
+            if c["tags"]:
+                pills = "".join(f'<span class="tag">{esc(t)}</span>' for t in c["tags"])
+                more = (c.get("tags_total") or len(c["tags"])) - len(c["tags"])
+                if more > 0:
+                    pills += f'<span class="tag tag-more">+{more} more</span>'
+                tags_html = f'<div class="xc-tags">{pills}</div>'
+        quote_html = _quote_html(c)
         add = (url_for("new_review") + "?" + urllib.parse.urlencode(
             {"kind": "fbo", "place": r["name"], "airport": place["airport_code"], "city": place["city"],
              "phone": r["phone"] or "", "address": r["address"] or "",
              "lat": r.get("lat") or "", "lon": r.get("lon") or ""}))
-        phone_html = (f'<a class="phone-link" href="tel:{esc(r["phone"])}">{esc(r["phone"])}</a>'
-                      if r.get("phone") else "")
-        rows += (f'<div class="fbo-row result-card" data-name="{esc(r["name"].lower())}">'
-                 f'<div class="fbo-main"><div class="fbo-name">{name_html}{logo_html}</div>'
-                 f'{meta_html}{tags_html}'
-                 f'<div class="fbo-addrev"><a href="{add}">Add review</a></div></div>'
-                 f'{phone_html}</div>')
-    return (header + map_toggle + map_html + search_html
+        # Action buttons (approved design): View Details expands the
+        # facts the record carries; Directions opens the device map.
+        # (Contact FBO was removed at Bobby's direction.)
+        facts = []
+        if r.get("phone"):
+            facts.append(f'Phone: <a href="tel:{esc(r["phone"])}">{esc(r["phone"])}</a>')
+        if r.get("address"):
+            facts.append(f'Address: {esc(r["address"])}')
+        if r.get("website"):
+            facts.append(f'<a href="{esc(r["website"])}" target="_blank" rel="noopener">Website</a>')
+        details_html = (f'<div class="xr-details" style="display:none">'
+                        + "<br>".join(facts) + '</div>') if facts else ""
+        call_btn = ""
+        if r.get("phone"):
+            call_btn = (f'<a class="xc-icon" href="tel:{esc(r["phone"])}" '
+                        f'aria-label="Call" title="Call">{_PHONE_SVG}</a>')
+        btn_row = ('<div class="xr-btnrow">'
+                   + ('<button type="button" class="xr-btn xr-details-btn">View Details</button>' if facts else "")
+                   + f'<a class="xr-btn" href="{esc(name_url)}" target="_blank" rel="noopener">Directions</a>'
+                   + call_btn + '</div>')
+        saved = fav_flags[i]
+        data_attrs = (f'data-name="{esc(r["name"].lower())}" data-idx="{i}" '
+                      f'data-dist="{r.get("distance") if has_coords else ""}" '
+                      f'data-rating="" data-reviews="0" data-price="" '
+                      f'data-crew="{1 if has_crew else 0}" data-saved="{1 if saved else 0}"')
+        rows += (f'<div class="card result-card xrow fbo-row" {data_attrs}><div class="xr-top">{side_html}'
+                 f'<div class="xr-main"><div class="xr-namerow"><div class="xc-name">{name_html}</div>'
+                 f'{_fav_btn_html("fbo", r, saved)}</div>'
+                 f'{crew_html}{meta_html}{tags_html}{quote_html}{details_html}{btn_row}'
+                 f'<a class="xc-addrev" href="{add}">+ Add review</a></div></div></div>')
+    filter_row = _filter_row_html(False)
+    return (header + map_toggle + map_html + search_html + filter_row
             + '<div id="result_list"><div class="fbo-list">' + rows + '</div></div>')
 
 
@@ -9064,10 +9334,145 @@ def _yelp_ms(url):
     return url
 
 
+_BOOKMARK_SVG = ('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.2L5 21V4a1 1 0 0 1 1-1z"/></svg>')
+
+def _gold_stars_html(rating):
+    """Gold star strip for a public rating (approved Business Discovery
+    design): five stars with the fill width set by the rating value,
+    #F5B942 per the spec palette in both themes. The numeric rating is
+    rendered beside it by the caller."""
+    try:
+        v = float(rating)
+    except (TypeError, ValueError):
+        return ""
+    v = min(5.0, max(0.0, v))
+    pct = v / 5.0 * 100.0
+    return (f'<span class="xr-stars" role="img" aria-label="Rated {v:g} out of 5">'
+            f'<span class="xr-stars-track">★★★★★</span>'
+            f'<span class="xr-stars-fill" style="width:{pct:.0f}%">★★★★★</span></span>')
+
+def _dist_badge_html(distance, dist_sub):
+    """The app's white distance pill (fixed navy text in both themes),
+    rendered inline in a result row instead of on a hero photo."""
+    return (f'<div class="xc-dist xr-dist-inline"><span><span class="xc-dist-num">{distance}</span> '
+            f'<span class="xc-dist-mi">mi</span></span>'
+            f'<span class="xc-dist-sub">{dist_sub}</span></div>')
+
+def _quote_html(c):
+    """Crew review quote for a result row, with a Read More expansion
+    when the member's text runs past the preview length. Only real
+    member review text is ever passed in — nothing is generated."""
+    if not c or not c.get("quote"):
+        return ""
+    qtext, qauthor = c["quote"]
+    by = f' <span class="xc-quote-by">— {esc(qauthor)}</span>'
+    if len(qtext) <= 140:
+        return f'<div class="xc-quote">“{esc(qtext)}”{by}</div>'
+    prev = qtext[:137].rstrip() + "…"
+    return (f'<div class="xc-quote"><span class="xr-q-prev">“{esc(prev)}”</span>'
+            f'<span class="xr-q-full" style="display:none">“{esc(qtext)}”</span>{by}'
+            f'<button type="button" class="xr-more-btn">Read More</button></div>')
+
+def _filter_row_html(has_price):
+    """Sort + filter chip row above a results list (approved Business
+    Discovery design). Chips are wired in RESULT_SEARCH_JS and act on
+    the fields every row carries as data attributes: distance, rating,
+    review_count, price (only when some result carries one), crew
+    reviews and the member's saved places. No chip is offered for data
+    no source carries (crew discounts, hotel shuttle)."""
+    price = ""
+    if has_price:
+        price = ('<div class="rs-row"><span class="rs-lab">Price</span>'
+                 '<button type="button" class="tag rs-price on" data-price="">Any</button>'
+                 + "".join(f'<button type="button" class="tag rs-price" data-price="{p}">{p}</button>'
+                           for p in ("$", "$$", "$$$", "$$$$"))
+                 + '</div>')
+    return ('<div class="rs-tools">'
+            '<div class="rs-row"><span class="rs-lab">Sort</span>'
+            '<button type="button" class="tag rs-sort on" data-sort="near">Nearest</button>'
+            '<button type="button" class="tag rs-sort" data-sort="rated">Highest rated</button>'
+            '<button type="button" class="tag rs-sort" data-sort="reviewed">Most reviewed</button></div>'
+            + price +
+            '<div class="rs-row">'
+            '<button type="button" class="tag rs-chip" data-filter="crew">Crew recommended</button>'
+            '<button type="button" class="tag rs-chip" data-filter="saved">Saved</button>'
+            '</div></div>')
+
+# ------------------------------------------------------- place favorites
+_FAV_MATCH_MI = 0.15  # same-place proximity, as in _same_place_nearby
+
+def _fav_matches(fav, name, lat, lon):
+    """A stored favorite is the same place as a result when the kind's
+    normalized name matches (the identity the review/attach flow uses)
+    and the pins agree — within 0.15 mi when both sides carry
+    coordinates, so a favorite survives source-to-source pin jitter
+    without leaking onto a same-named place across town."""
+    if (fav["norm_name"] or "") != _normalize_place_name(name or ""):
+        return False
+    flat, flon = fav["lat"], fav["lon"]
+    if flat is None or flon is None or lat is None or lon is None:
+        return True
+    try:
+        return haversine_miles(float(flat), float(flon), float(lat), float(lon)) <= _FAV_MATCH_MI
+    except (TypeError, ValueError):
+        return True
+
+def _place_fav_flags(user_id, kind, results):
+    """Saved-or-not for each result, parallel to `results`."""
+    flags = [False] * len(results)
+    if not user_id or not results:
+        return flags
+    favs = get_db().execute(
+        "SELECT norm_name, lat, lon FROM place_favorites WHERE user_id=? AND kind=?",
+        (user_id, kind)).fetchall()
+    for i, r in enumerate(results):
+        for fav in favs:
+            if _fav_matches(fav, r.get("name"), r.get("lat"), r.get("lon")):
+                flags[i] = True
+                break
+    return flags
+
+def _fav_btn_html(kind, r, saved):
+    lat, lon = r.get("lat"), r.get("lon")
+    return (f'<button type="button" class="fav-btn{" on" if saved else ""}" '
+            f'data-kind="{kind}" data-name="{esc(r["name"])}" '
+            f'data-lat="{"" if lat is None else lat}" data-lon="{"" if lon is None else lon}" '
+            f'aria-pressed="{"true" if saved else "false"}" '
+            f'aria-label="Save this place" title="Save this place">{_BOOKMARK_SVG}</button>')
+
+@app.route("/places/favorite", methods=["POST"])
+@login_required
+def place_favorite():
+    """Toggle a saved place for the signed-in member. Returns the new
+    state as JSON; the row's bookmark updates in place."""
+    user = current_user()
+    kind = request.form.get("kind", "")
+    name = (request.form.get("name") or "").strip()
+    if kind not in ("hotel", "restaurant", "fbo", "attraction") or not name:
+        return jsonify({"error": "bad place"}), 400
+    lat = _parse_coord(request.form.get("lat"))
+    lon = _parse_coord(request.form.get("lon"))
+    db = get_db()
+    rows = db.execute(
+        "SELECT id, norm_name, lat, lon FROM place_favorites WHERE user_id=? AND kind=?",
+        (user["id"], kind)).fetchall()
+    for fav in rows:
+        if _fav_matches(fav, name, lat, lon):
+            db.execute("DELETE FROM place_favorites WHERE id=?", (fav["id"],))
+            db.commit()
+            return jsonify({"saved": False})
+    db.execute(
+        "INSERT INTO place_favorites (user_id, kind, place_name, norm_name, lat, lon) "
+        "VALUES (?,?,?,?,?,?)",
+        (user["id"], kind, name, _normalize_place_name(name), lat, lon))
+    db.commit()
+    return jsonify({"saved": True})
+
 def external_results_html(kind, data, user, with_map=True):
     if kind == "fbo":
-        # Only the three search tabs are redesigned — FBO rendering (the
-        # /fbos list and the Home "FBOs in the area" card) is unchanged.
+        # FBO rendering (the /fbos list and the Home "FBOs in the area"
+        # card) has its own renderer — AirNav data carries no ratings,
+        # prices or photos — but the same Business Discovery row design.
         return _fbo_results_html(kind, data, user, with_map)
     centre, results, error, _radius, place = data
     kind_label = _kind_label(kind)
@@ -9102,69 +9507,57 @@ def external_results_html(kind, data, user, with_map=True):
         map_toggle = ('<div style="margin:4px 0"><button type="button" class="map-toggle" '
                       'id="map_toggle" onclick="pccToggleMap()">Hide map</button></div>')
     crew = _crew_for_places(kind, [r["name"] for r in results], user)
+    fav_flags = _place_fav_flags(user["id"], kind, results)
     card_list = []
+    meta_list = []
     for i, r in enumerate(results):
         num = i + 1
         if r.get("lat") is not None and r.get("lon") is not None:
             durl = _directions_url(r["lat"], r["lon"], r["name"])
         else:
             durl = _map_search_url(f"{r['name']}, {place['city']}")
-        # Meta line (rendition order: after the crew row, before the tags):
-        # the kind detail — brand / cuisine + hours / type — plus the address.
-        meta_parts = []
-        if kind == "hotel":
-            if r.get("brand") and r["brand"] != r["name"]:
-                meta_parts.append(esc(r["brand"]))
-        elif kind == "restaurant":
-            if r.get("cuisine"):
-                meta_parts.append(esc(r["cuisine"]))
-            if r.get("hours"):
-                meta_parts.append(esc(r["hours"]))
-        elif r.get("atype"):
-            meta_parts.append(esc(r["atype"]))
-        if r.get("address"):
-            meta_parts.append(f'<a href="{esc(durl)}" target="_blank" '
-                              f'rel="noopener">{esc(r["address"])}</a>')
-        meta_html = (f'<div class="xc-meta">{" · ".join(meta_parts)}</div>'
-                     if meta_parts else "")
-        # Yelp attribution (their Display Requirements): Yelp is the
-        # only source of photos, ratings and review counts in these
-        # results, so a card carrying any of those — or the stored Yelp
-        # page link — is carrying Yelp content: it must show the Yelp
-        # logo linking back to that business's Yelp page, and a Yelp
-        # rating must use Yelp's branded stars, linked the same way,
-        # with the review count beside them. Cards with no Yelp fields
-        # (pure OSM/Google) get no Yelp branding.
+        c = crew.get(_normalize_place_name(r["name"]))
+        has_crew = bool(c and c["n"])
+        saved = fav_flags[i]
+        meta_list.append({"d": r.get("distance"), "r": r.get("rating"),
+                          "c": r.get("review_count") or 0,
+                          "p": r.get("price") or "",
+                          "w": 1 if has_crew else 0,
+                          "s": 1 if saved else 0})
+        # Square thumbnail (approved Business Discovery row): the place
+        # photo (the l.jpg variant is 600x400 / 300x400 — plenty for a
+        # 96px square), the source logo, or an initial placeholder. The
+        # white distance badge sits under it in the side column.
+        if r.get("image"):
+            thumb_html = (f'<img class="xr-photo" src="{esc(_yelp_ms(r["image"]))}" alt="" loading="lazy">')
+        elif r.get("logo"):
+            thumb_html = (f'<img class="xr-logo" src="{esc(r["logo"])}" alt="" loading="lazy">')
+        else:
+            initial = (r["name"] or "?").strip()[:1].upper() or "?"
+            thumb_html = f'<div class="xr-photo-ph">{esc(initial)}</div>'
+        side_html = (f'<div class="xr-side">{thumb_html}'
+                     f'{_dist_badge_html(r["distance"], dist_sub)}</div>')
+        # Rating (approved design): gold stars + numeric value + public
+        # review count. Yelp attribution (their Display Requirements):
+        # Yelp is the only source of photos, ratings and review counts
+        # in these results, so a row carrying any of those — or the
+        # stored Yelp page link — shows the Yelp logo linking back to
+        # that business's Yelp page.
         rating_html = ""
+        logo_html = ""
+        if r.get("rating") is not None or r.get("image") or r.get("review_count") or r.get("yelp_url"):
+            logo_html = _yelp_logo_html(r)
         if r.get("rating") is not None:
             cnt = (f' <span class="xc-pub">· {r["review_count"]} public reviews</span>'
                    if r.get("review_count") else "")
-            href = r.get("yelp_url") or "https://www.yelp.com"
-            rating_html = (f'<div class="xc-stars xc-yelp">'
-                           f'<a class="xc-yelp-rate" href="{esc(href)}" target="_blank" rel="noopener">'
-                           f'{_yelp_stars_html(r["rating"])}{cnt}</a>'
-                           f'{_yelp_logo_html(r)}</div>')
-        elif r.get("image") or r.get("review_count") or r.get("yelp_url"):
-            rating_html = f'<div class="xc-stars xc-yelp">{_yelp_logo_html(r)}</div>'
-        # Hero: the real per-place photo full-bleed, or an initial placeholder
-        # hero for places with no photo. The white distance badge sits on it.
-        if r.get("image"):
-            photo_html = (f'<img class="xc-photo" src="{esc(_yelp_ms(r["image"]))}" alt="" loading="lazy">')
-        elif r.get("logo"):
-            photo_html = (f'<img class="xc-photo" src="{esc(r["logo"])}" alt="" loading="lazy">')
-        else:
-            initial = (r["name"] or "?").strip()[:1].upper() or "?"
-            photo_html = f'<div class="xc-photo xc-photo-ph">{esc(initial)}</div>'
-        dist_html = (f'<div class="xc-dist"><span><span class="xc-dist-num">{r["distance"]}</span> '
-                     f'<span class="xc-dist-mi">mi</span></span>'
-                     f'<span class="xc-dist-sub">{dist_sub}</span></div>')
-        hero_html = f'<div class="xc-hero">{photo_html}{dist_html}</div>'
+            rating_html = (f'<div class="xr-rate">{_gold_stars_html(r["rating"])}'
+                           f'<span class="xr-rate-num">{r["rating"]}</span>{cnt}{logo_html}</div>')
+        elif logo_html:
+            rating_html = f'<div class="xr-rate">{logo_html}</div>'
         # Crew score, tags and quote from pilot reviews of this place.
-        c = crew.get(_normalize_place_name(r["name"]))
         crew_html = ""
         tags_html = ""
-        quote_html = ""
-        if c and c["n"]:
+        if has_crew:
             crew_html = (f'<div class="xc-crew"><span class="xc-crew-badge">{c["avg"]:.1f}</span>'
                          f'Crew score <span class="xc-crew-n">· {c["n"]} pilot review{"s" if c["n"] != 1 else ""}</span></div>')
             if c["tags"]:
@@ -9173,12 +9566,33 @@ def external_results_html(kind, data, user, with_map=True):
                 if more > 0:
                     pills += f'<span class="tag tag-more">+{more} more</span>'
                 tags_html = f'<div class="xc-tags">{pills}</div>'
-            if c["quote"]:
-                qtext, qauthor = c["quote"]
-                if len(qtext) > 140:
-                    qtext = qtext[:137].rstrip() + "…"
-                quote_html = (f'<div class="xc-quote">“{esc(qtext)}” '
-                              f'<span class="xc-quote-by">— {esc(qauthor)}</span></div>')
+        quote_html = _quote_html(c)
+        # Category tags: a restaurant's source category titles as pills.
+        cats_html = ""
+        if kind == "restaurant" and r.get("cuisine"):
+            cats = [x.strip() for x in r["cuisine"].split(",") if x.strip()][:3]
+            if cats:
+                cats_html = ('<div class="xr-cats">'
+                             + "".join(f'<span class="tag">{esc(x)}</span>' for x in cats)
+                             + '</div>')
+        # Meta line: the kind detail — brand / hours / type — plus the
+        # price tier when a source carries one, plus the address.
+        meta_parts = []
+        if kind == "hotel":
+            if r.get("brand") and r["brand"] != r["name"]:
+                meta_parts.append(esc(r["brand"]))
+        elif kind == "restaurant":
+            if r.get("hours"):
+                meta_parts.append(esc(r["hours"]))
+        elif r.get("atype") and r["atype"] != kind:
+            meta_parts.append(esc(r["atype"]))
+        if r.get("price"):
+            meta_parts.append(f'<span class="xr-price">{esc(r["price"])}</span>')
+        if r.get("address"):
+            meta_parts.append(f'<a href="{esc(durl)}" target="_blank" '
+                              f'rel="noopener">{esc(r["address"])}</a>')
+        meta_html = (f'<div class="xc-meta">{" · ".join(meta_parts)}</div>'
+                     if meta_parts else "")
         # Tapping a result name opens the place in the device's own map app
         # (Apple Maps on Apple devices, Google Maps elsewhere) — at the exact
         # coordinates when known, by name + city search when not.
@@ -9188,35 +9602,80 @@ def external_results_html(kind, data, user, with_map=True):
             {"kind": kind, "place": r["name"], "airport": place["airport_code"], "city": place["city"],
              "phone": r["phone"] or "", "address": r["address"] or "",
              "lat": r.get("lat") or "", "lon": r.get("lon") or ""}))
-        # One action row: the attach CTA (flex:1) beside 48px icon buttons
-        # for Call (only when a phone number exists) and Directions. Add
-        # review stays as a secondary outline button under the row — the
-        # rendition has no Add review, but the live feature must remain.
+        # Category action buttons (approved design), each wired to a real
+        # target: the business's own website when a source provides one,
+        # else its Yelp page. (Order / Book / Contact buttons were
+        # removed at Bobby's direction — nothing here books or orders.)
+        site_url = r.get("website") or r.get("yelp_url") or ""
+        cat_btns = ""
+        details_html = ""
+        if kind == "restaurant":
+            if site_url:
+                cat_btns += (f'<a class="xr-btn" href="{esc(site_url)}" target="_blank" '
+                             f'rel="noopener">View Menu</a>')
+            cat_btns += (f'<a class="xr-btn" href="{esc(durl)}" target="_blank" '
+                         f'rel="noopener">Directions</a>')
+        elif kind == "hotel":
+            if site_url:
+                cat_btns += (f'<a class="xr-btn" href="{esc(site_url)}" target="_blank" '
+                             f'rel="noopener">View Rates</a>')
+            cat_btns += (f'<a class="xr-btn" href="{esc(durl)}" target="_blank" '
+                         f'rel="noopener">Directions</a>')
+        elif kind == "attraction":
+            cat_btns += '<button type="button" class="xr-btn xr-details-btn">View Details</button>'
+            if site_url:
+                cat_btns += (f'<a class="xr-btn" href="{esc(site_url)}" target="_blank" '
+                             f'rel="noopener">Visit Website</a>')
+            facts = []
+            if r.get("atype") and r["atype"] != kind:
+                facts.append(f'Type: {esc(r["atype"])}')
+            if r.get("address"):
+                facts.append(f'Address: {esc(r["address"])}')
+            if r.get("phone"):
+                facts.append(f'Phone: <a href="tel:{esc(r["phone"])}">{esc(r["phone"])}</a>')
+            if r.get("hours"):
+                facts.append(f'Hours: {esc(r["hours"])}')
+            if facts:
+                details_html = ('<div class="xr-details" style="display:none">'
+                                + "<br>".join(facts) + '</div>')
+        btn_row = f'<div class="xr-btnrow">{cat_btns}</div>' if cat_btns else ""
+        # Attach row: the attach CTA beside a 48px Call icon button
+        # (only when a phone number exists). Add review stays as a
+        # secondary outline button under the row — the live feature
+        # must remain even though the rendition has no Add review.
         call_btn = ""
         if r.get("phone"):
             call_btn = (f'<a class="xc-icon" href="tel:{esc(r["phone"])}" '
                         f'aria-label="Call" title="Call">{_PHONE_SVG}</a>')
-        dir_btn = (f'<a class="xc-icon" href="{esc(durl)}" target="_blank" rel="noopener" '
-                   f'aria-label="Directions" title="Directions">{_NAV_SVG}</a>')
-        action_html = (f'<div class="xc-actions">{_attach_button(kind, place, r["name"])}{call_btn}{dir_btn}</div>'
-                       f'<a class="xc-addrev" href="{add}">+ Add review</a>')
-        card_list.append(f"""<div class="card result-card xcard" data-name="{esc(r['name'].lower())}">{hero_html}<div class="xc-body"><div class="xc-name">{name_html}</div>
-          {rating_html}{crew_html}{meta_html}{tags_html}{quote_html}{action_html}</div></div>""")
+        attach_html = _attach_button(kind, place, r["name"])
+        action_html = ""
+        if attach_html or call_btn:
+            action_html = f'<div class="xc-actions">{attach_html}{call_btn}</div>'
+        action_html += f'<a class="xc-addrev" href="{add}">+ Add review</a>'
+        data_attrs = (f'data-name="{esc(r["name"].lower())}" data-idx="{i}" '
+                      f'data-dist="{r.get("distance") if r.get("distance") is not None else ""}" '
+                      f'data-rating="{r.get("rating") if r.get("rating") is not None else ""}" '
+                      f'data-reviews="{r.get("review_count") or 0}" '
+                      f'data-price="{esc(r.get("price") or "")}" '
+                      f'data-crew="{1 if has_crew else 0}" data-saved="{1 if saved else 0}"')
+        card_list.append(f"""<div class="card result-card xrow" {data_attrs}><div class="xr-top">{side_html}<div class="xr-main"><div class="xr-namerow"><div class="xc-name">{name_html}</div>{_fav_btn_html(kind, r, saved)}</div>
+          {rating_html}{cats_html}{crew_html}{meta_html}{tags_html}{quote_html}{details_html}{btn_row}{action_html}</div></div></div>""")
     # Chunked rendering: only the first RESULT_CHUNK cards are in the DOM.
     # Rendering a whole big-metro result set at once (1,273 cards, ~49k DOM
     # nodes for Wxbee's ATL search) drowned phone WebView renderers until
     # the app closed. The remaining cards ride along as inert JSON data;
     # RESULT_SEARCH_JS appends them in chunks as the user scrolls and
-    # filters over the full set from the same data.
+    # filters/sorts over the full set from the same data.
     first = "".join(card_list[:RESULT_CHUNK])
     store = ""
     if len(card_list) > RESULT_CHUNK:
         payload = {"names": [(r["name"] or "").lower() for r in results],
-                   "cards": card_list}
+                   "cards": card_list, "meta": meta_list}
         store = ('<div id="result_more"></div>'
                  '<script type="application/json" id="result_data">'
                  + json.dumps(payload).replace("</", "<\\/") + "</script>")
-    return (header + map_toggle + map_html
+    filter_row = _filter_row_html(any((r.get("price") or "") for r in results))
+    return (header + map_toggle + map_html + filter_row
             + '<div id="result_list">' + first + '</div>' + store)
 
 @app.route("/attractions", methods=["GET", "POST"])
