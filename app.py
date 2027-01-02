@@ -2203,14 +2203,14 @@ nav a.active{background:var(--primary);color:#fff;border-color:transparent}
 .friend-pin-count{position:absolute;top:-3px;right:-3px;z-index:2;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:var(--primary);color:#fff;border:1.5px solid #fff;font-size:10.5px;font-weight:700;display:flex;align-items:center;justify-content:center;box-sizing:border-box;box-shadow:0 1px 4px rgba(0,0,0,.4)}
 .friend-pin-label{position:absolute;top:43px;left:50%;transform:translateX(-50%);max-width:88px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:rgba(7,27,46,.85);color:#fff;font-size:10.5px;font-weight:600;line-height:1.3;padding:1px 6px;border-radius:999px;pointer-events:none;box-shadow:0 1px 4px rgba(0,0,0,.4)}
 .gm-style-iw,.leaflet-popup-content{color:#071B2E}
-.topbar{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:14px;padding:calc(10px + env(safe-area-inset-top)) 4px 10px;background:var(--header);border-bottom:1px solid var(--border)}
+.topbar{position:sticky;top:0;z-index:40;display:flex;flex-wrap:wrap;align-items:center;gap:14px;padding:calc(10px + env(safe-area-inset-top)) 4px 10px;background:var(--header);border-bottom:1px solid var(--border)}
 .brand-logo{display:inline-flex;align-items:center;flex:0 0 auto;flex-direction:column;text-decoration:none}
 .brand-tag{font-family:'Poppins','Manrope',system-ui,sans-serif;font-style:italic;font-weight:400;font-size:8px;color:var(--text);white-space:nowrap;margin-top:0;line-height:1.1;text-decoration:none}
 html.light .brand-tag{color:#0072C6}
 .brand-logo img{height:40px;width:auto;display:block}
 .topbar-right{margin-left:auto;display:flex;align-items:center;gap:6px}
 .menu-btn{width:auto;background:var(--primary);color:#fff;border:none;font-weight:700;font-size:13px;border-radius:999px;padding:7px 12px;cursor:pointer;min-height:36px;font-family:inherit;white-space:nowrap;flex:0 0 auto}
-.menu-panel{background:var(--card);border:1px solid var(--border);border-radius:18px;padding:14px;margin:10px 0 4px;box-shadow:0 18px 40px rgba(0,0,0,.35)}
+.menu-panel{flex:1 1 100%;background:var(--card);border:1px solid var(--border);border-radius:18px;padding:14px;margin:2px 0 4px;box-shadow:0 18px 40px rgba(0,0,0,.35)}
 .menu-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
 .menu-tile{position:relative;background:var(--accent-soft);border:1px solid var(--border);border-radius:14px;padding:12px 4px;text-align:center;text-decoration:none;color:var(--text);font-weight:700;font-size:12.5px;display:block;box-sizing:border-box}
 .menu-tile .mi{font-size:21px;display:block;margin-bottom:3px}
@@ -3542,12 +3542,18 @@ def page(title, user, body, flash=None, error=None, chat=False):
         logout_btn = f'<a href="{url_for("logout")}" class="logout_link topbar-logout">Log out</a>'
         menu_btn = ('<button type="button" id="menu_btn" class="menu-btn" '
                     'aria-haspopup="true" aria-expanded="false">☰ Menu</button>')
+        # The menu panel lives INSIDE the sticky topbar (full-width flex
+        # row): as a plain in-flow sibling after the bar it rendered at
+        # the top of the document, so opening it while scrolled showed
+        # it off-screen and the Menu tap looked dead (Bobby's report,
+        # 2027-01-02). Inside the sticky bar it opens under the header
+        # at any scroll position.
         chrome = (f'<div class="topbar">'
                   f'<a href="{url_for("index")}" class="brand-logo"><img class="logo-dark-img" src="/static/logo-words.webp" alt="BtwnFlghts"><img class="logo-light-img" src="/static/logo-words-light.webp?v=4" alt="BtwnFlghts"><span class="brand-tag">&ldquo;Life Happens Between Flights.&rdquo;</span></a>'
                   f'{menu_btn}'
                   f'<div class="topbar-right">{sound_btn}{theme_btn}<span class="topbar-div"></span>{avatar}{logout_btn}</div>'
-                  f'</div>'
-                  f'{_menu_html(user, title)}')
+                  f'{_menu_html(user, title)}'
+                  f'</div>')
         after = (f'{gmaps_bootstrap()}{MINIMAP_JS}'
                  '<script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/sw.js");}</script>'
                  f'{NATIVE_PUSH_JS}'
@@ -9605,20 +9611,16 @@ def external_results_html(kind, data, user, with_map=True):
         # Category action buttons (approved design), each wired to a real
         # target: the business's own website when a source provides one,
         # else its Yelp page. (Order / Book / Contact buttons were
-        # removed at Bobby's direction — nothing here books or orders.)
+        # removed at Bobby's direction — nothing here books or orders.
+        # View Menu and View Rates were removed at Bobby's direction
+        # too, 2027-01-02.)
         site_url = r.get("website") or r.get("yelp_url") or ""
         cat_btns = ""
         details_html = ""
         if kind == "restaurant":
-            if site_url:
-                cat_btns += (f'<a class="xr-btn" href="{esc(site_url)}" target="_blank" '
-                             f'rel="noopener">View Menu</a>')
             cat_btns += (f'<a class="xr-btn" href="{esc(durl)}" target="_blank" '
                          f'rel="noopener">Directions</a>')
         elif kind == "hotel":
-            if site_url:
-                cat_btns += (f'<a class="xr-btn" href="{esc(site_url)}" target="_blank" '
-                             f'rel="noopener">View Rates</a>')
             cat_btns += (f'<a class="xr-btn" href="{esc(durl)}" target="_blank" '
                          f'rel="noopener">Directions</a>')
         elif kind == "attraction":
