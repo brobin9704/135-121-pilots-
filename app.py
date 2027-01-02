@@ -6705,6 +6705,8 @@ def admin():
             f'{attention}'
             f'<div class="card"><h2>Website traffic</h2><p><a href="{url_for("admin_traffic")}">View traffic report</a> '
             f'— visits, pages, referrers and browsers from the server logs (GoAccess, refreshed every 30 minutes).</p></div>'
+            f'<div class="card"><h2>All reviews</h2><p><a href="{url_for("admin_reviews")}">View all reviews</a> '
+            f'— every member review in one place, newest first, with search, kind filters, flag counts and hidden state.</p></div>'
             f'<div class="card"><h2>Recent activity</h2><ul>{activity_rows}</ul></div>'
             f'<div class="card"><h2>Users ({len(users)})</h2><ul>{rows}</ul></div>'
             f'<div class="card"><h2>Recent logins</h2>'
@@ -7000,6 +7002,154 @@ def admin_premium_toggle(user_id, option_key):
                "THEN 1 ELSE 0 END WHERE id=?", (user_id,))
     db.commit()
     return redirect(url_for("admin_premium") + f"#prem-{user_id}")
+
+
+@app.route("/admin/reviews")
+@login_required
+def admin_reviews():
+    """Owner-only: every member review in one place, newest first, with
+    search, a kind filter, a flagged-only toggle and pagination.
+    Read-only — moderation actions (delete review, dismiss reports)
+    stay on the /admin dashboard. Hidden state and flag counts come
+    from the same reports data members' views use: a review flagged
+    by 3+ members is hidden from everyone but its author
+    (hidden_review_ids)."""
+    user = current_user()
+    if not _is_admin(user):
+        return page("Admin Reviews", user, '<div class="card"><p class="muted">Not available.</p></div>')
+    db = get_db()
+    q = (request.args.get("q") or "").strip()
+    kind = (request.args.get("kind") or "all").strip().lower()
+    if kind not in ("all", "hotel", "restaurant", "fbo", "attraction"):
+        kind = "all"
+    flagged_only = request.args.get("flagged") == "1"
+
+    where, params = [], []
+    if kind != "all":
+        where.append("r.kind = ?")
+        params.append(kind)
+    if flagged_only:
+        # "Flagged" as the dashboard's Needs attention list uses it:
+        # any review with at least one report. Hidden (3+) is a
+        # separate state, badged on the row itself.
+        where.append("r.id IN (SELECT review_id FROM reports)")
+    if q:
+        like = "%" + q.lower() + "%"
+        where.append("(LOWER(r.notes) LIKE ? OR LOWER(r.place_name) LIKE ? "
+                     "OR LOWER(u.name) LIKE ? OR LOWER(u.username) LIKE ?)")
+        params += [like, like, like, like]
+    where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+
+    total_all = db.execute("SELECT count(*) AS n FROM reviews").fetchone()["n"]
+    total = db.execute(
+        "SELECT count(*) AS n FROM reviews r JOIN users u ON u.id = r.user_id"
+        + where_sql, params).fetchone()["n"]
+    per_page = 20
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    pg = request.args.get("page", 1, type=int) or 1
+    pg = max(1, min(pg, total_pages))
+    offset = (pg - 1) * per_page
+    rows = db.execute(
+        "SELECT r.*, u.name AS author, u.username AS author_username "
+        "FROM reviews r JOIN users u ON u.id = r.user_id" + where_sql +
+        " ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?",
+        params + [per_page, offset]).fetchall()
+
+    flag_counts = {r["review_id"]: r["c"] for r in db.execute(
+        "SELECT review_id, COUNT(*) AS c FROM reports GROUP BY review_id").fetchall()}
+    hidden = hidden_review_ids()
+
+    items = ""
+    for r in rows:
+        n_flags = flag_counts.get(r["id"], 0)
+        is_hidden = r["id"] in hidden
+        tags = "".join(f'<span class="tag">{esc(t.strip())}</span>'
+                       for t in (r["tags"] or "").split(",") if t.strip())
+        safety = _safety_val(r)
+        safety_html = (f' <span title="Safety — how safe the pilot felt here">'
+                       f'\U0001f6e1 {safety}/5</span>' if safety else "")
+        loc = " \u00b7 ".join(x for x in [esc(r["airport_code"] or ""),
+                                          esc(r["city"] or "")] if x)
+        anon = (' <span class="muted">(posted anonymously \u2014 members see '
+                '&ldquo;Anonymous&rdquo;)</span>' if r["is_anonymous"] else "")
+        flag_html = ""
+        if n_flags:
+            flag_html = (f'<p style="margin:6px 0 0;color:#F87171">\u2691 '
+                         f'{n_flags} flag{"s" if n_flags != 1 else ""}'
+                         + (' \u00b7 <strong>Hidden from members</strong> '
+                            '(flagged by 3+ members)' if is_hidden else '')
+                         + '</p>')
+        items += (
+            f'<div class="card review-card">'
+            f'<strong>{esc(r["place_name"])}</strong> '
+            f'<span class="tag" style="margin:0">'
+            f'{esc(_LANDING_KIND_LABELS.get(r["kind"], r["kind"]))}</span> '
+            f'<span class="stars">{stars(r["rating"])}</span>{safety_html}'
+            f'<div class="muted">'
+            + (f'{loc} \u00b7 ' if loc else '')
+            + f'by {esc(r["author"])} (@{esc(r["author_username"] or "")}){anon}'
+            f' \u00b7 {esc(_fmt_stamp(r["created_at"]))}</div>'
+            + (f'<div>{tags}</div>' if tags else '')
+            + f'<p style="white-space:pre-wrap">{esc(r["notes"])}</p>'
+            + review_photos_html(r["id"])
+            + flag_html +
+            '</div>')
+    if not rows:
+        items = '<div class="card"><p class="muted">No reviews match.</p></div>'
+
+    kind_opts = "".join(
+        f'<option value="{v}"{" selected" if kind == v else ""}>{label}</option>'
+        for v, label in [("all", "All kinds"), ("hotel", "Hotels"),
+                         ("restaurant", "Restaurants"),
+                         ("attraction", "Attractions"), ("fbo", "FBOs")])
+    controls = (
+        '<div class="card"><form method="get" action="/admin/reviews" '
+        'style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:0">'
+        '<span style="flex:1;min-width:180px"><label for="q">Search</label>'
+        f'<input type="search" id="q" name="q" value="{esc(q)}" '
+        'placeholder="Review text, author, or place" autocomplete="off" '
+        'style="margin-bottom:0"></span>'
+        '<span style="min-width:150px"><label for="kind">Kind</label>'
+        f'<select id="kind" name="kind" style="margin-bottom:0">{kind_opts}</select></span>'
+        '<label style="display:flex;align-items:center;gap:6px;padding-bottom:8px">'
+        f'<input type="checkbox" name="flagged" value="1"'
+        f'{" checked" if flagged_only else ""}> Flagged only</label>'
+        '<button type="submit" style="width:auto;padding:10px 22px">Filter</button>'
+        '</form></div>')
+
+    def _qs(page_no):
+        args = {}
+        if q:
+            args["q"] = q
+        if kind != "all":
+            args["kind"] = kind
+        if flagged_only:
+            args["flagged"] = "1"
+        args["page"] = page_no
+        return url_for("admin_reviews") + "?" + urllib.parse.urlencode(args)
+
+    nav = ""
+    if pg > 1:
+        nav += f'<a href="{_qs(pg - 1)}">\u2190 Previous</a> '
+    if pg < total_pages:
+        nav += f'<a href="{_qs(pg + 1)}">Next \u2192</a>'
+    first = offset + 1 if rows else 0
+    last = offset + len(rows)
+    paging = (f'<p>Showing {first}\u2013{last} of {total} reviews \u00b7 '
+              f'Page {pg} of {total_pages}</p>{nav}')
+
+    body = (
+        f'<p style="margin:4px 0 8px"><a href="{url_for("admin")}">\u2190 Admin</a></p>'
+        '<div style="display:flex;align-items:center;gap:10px;margin:0 0 10px">'
+        '<h2 style="margin:0">All reviews</h2>'
+        '<span class="tag" style="margin:0">Owner only</span></div>'
+        f'<p class="muted" style="margin:0 0 10px">{total_all} review'
+        f'{"s" if total_all != 1 else ""} in total \u00b7 newest first \u00b7 '
+        'read-only \u2014 deleting a review or dismissing its reports '
+        'stays on the Admin dashboard.</p>'
+        f'{controls}{items}'
+        f'<div class="card">{paging}</div>')
+    return page("Admin Reviews", user, body)
 
 
 @app.route("/admin/user/<int:user_id>")
